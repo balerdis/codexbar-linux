@@ -1,11 +1,9 @@
-"""GTK tray icon using Ayatana AppIndicator3 with rich UX.
+"""GTK tray icon using Ayatana AppIndicator3.
 
-Features:
-- Usage-gauge icons with arc + badge
-- Colored Pango markup progress bars
-- Stale data shown in muted gray
-- Live countdown timer (updates every minute without API call)
-- Settings / Logs / About menu actions
+GNOME's AppIndicator extension renders menu items as plain text and does NOT
+support Pango markup or custom widgets in top-level items.  We use plain-text
+labels with Unicode blocks + emoji for colour, and keep rich markup only in
+submenus (which are rendered by native GTK and do support markup).
 """
 
 import logging
@@ -27,62 +25,15 @@ from .opencode_provider import OpenCodeStats
 
 logger = logging.getLogger("codexbar-linux")
 
-# Pango color palette (works in both light and dark themes)
-_COLOR_OK = "#4ade80"
-_COLOR_WARN = "#facc15"
-_COLOR_CRIT = "#f87171"
-_COLOR_FG = "#cbd5e1"
-_COLOR_STALE = "#94a3b8"
-_COLOR_INFO = "#38bdf8"
+# ── Colour helpers (for icons / tray label; NOT for menu labels) ──
 
 
 def _color_for_pct(pct: int) -> str:
     if pct >= 90:
-        return _COLOR_CRIT
+        return "#f87171"  # red
     if pct >= 70:
-        return _COLOR_WARN
-    return _COLOR_OK
-
-
-def _pango_bar(pct: int, width: int = 14) -> str:
-    """Return a Pango markup colored bar."""
-    filled = int(width * pct / 100)
-    color = _color_for_pct(pct)
-    bar = "█" * filled + "░" * (width - filled)
-    return f'<span foreground="{color}">{bar}</span> <b>{pct}%</b>'
-
-
-def _pango_label(text: str, color: Optional[str] = None, size: Optional[str] = None, bold: bool = False) -> str:
-    """Build a Pango markup string for use with Gtk.Label."""
-    attrs = []
-    if color:
-        attrs.append(f'foreground="{color}"')
-    if size:
-        attrs.append(f'size="{size}"')
-    if bold:
-        attrs.append('weight="bold"')
-    if not attrs:
-        return text
-    return f'<span {" ".join(attrs)}>{text}</span>'
-
-
-def _format_time_left(target: Optional[datetime]) -> str:
-    """Human-readable time remaining."""
-    if not target:
-        return ""
-    now = datetime.now(timezone.utc)
-    delta = target - now
-    if delta.total_seconds() <= 0:
-        return "resetting…"
-    mins = int(delta.total_seconds() // 60)
-    if mins < 60:
-        return f"{mins}m"
-    hrs = mins // 60
-    if hrs < 24:
-        return f"{hrs}h"
-    days = hrs // 24
-    rem_hrs = hrs % 24
-    return f"{days}d {rem_hrs}h"
+        return "#facc15"  # yellow
+    return "#4ade80"      # green
 
 
 def _status_icon_name(worst: int) -> str:
@@ -92,6 +43,44 @@ def _status_icon_name(worst: int) -> str:
         return "warning"
     return "ok"
 
+
+# ── Unicode block-bar (works everywhere, no Pango needed) ──
+
+def _block_bar(pct: int, width: int = 10) -> str:
+    filled = int(width * pct / 100)
+    return "█" * filled + "░" * (width - filled)
+
+
+def _time_left(target: Optional[datetime]) -> str:
+    if not target:
+        return ""
+    delta = target - datetime.now(timezone.utc)
+    secs = delta.total_seconds()
+    if secs <= 0:
+        return "resetting…"
+    mins = int(secs // 60)
+    if mins < 60:
+        return f"{mins}m"
+    hrs = mins // 60
+    if hrs < 24:
+        return f"{hrs}h"
+    return f"{hrs // 24}d {hrs % 24}h"
+
+
+def _human_age(delta) -> str:
+    secs = int(delta.total_seconds())
+    if secs < 60:
+        return "just now"
+    mins = secs // 60
+    if mins < 60:
+        return f"{mins}m ago"
+    hrs = mins // 60
+    if hrs < 24:
+        return f"{hrs}h ago"
+    return f"{hrs // 24}d ago"
+
+
+# ── TrayApp ──
 
 class TrayApp:
     def __init__(
@@ -112,9 +101,9 @@ class TrayApp:
         self._last_opencode: Optional[OpenCodeStats] = None
         self._last_next_reset: str = ""
 
-    # ──────────────────────────────────────────────────────────────
-    # Menu building
-    # ──────────────────────────────────────────────────────────────
+    # ═══════════════════════════════════════════════════════════════
+    #  Menu building
+    # ═══════════════════════════════════════════════════════════════
 
     def _build_menu(
         self,
@@ -124,73 +113,64 @@ class TrayApp:
     ) -> Gtk.Menu:
         menu = Gtk.Menu()
 
-        # Header: summary line
-        header_text = self._build_header_text(usages, opencode, next_reset)
-        if header_text:
-            header = Gtk.MenuItem()
-            lbl = Gtk.Label()
-            lbl.set_markup(header_text)
-            lbl.set_halign(Gtk.Align.START)
-            lbl.set_margin_start(12)
-            lbl.set_margin_end(12)
-            lbl.set_margin_top(4)
-            lbl.set_margin_bottom(4)
-            header.add(lbl)
-            header.set_sensitive(False)
-            menu.append(header)
-            menu.append(Gtk.SeparatorMenuItem())
-
-        if not usages and not opencode:
-            item = Gtk.MenuItem(label="No data")
+        # ── Header (plain text — GNOME renders it) ──
+        header = self._build_header_label(usages, opencode, next_reset)
+        if header:
+            item = Gtk.MenuItem(label=header)
             item.set_sensitive(False)
             menu.append(item)
+            menu.append(Gtk.SeparatorMenuItem())
+
+        # ── Providers ──
+        if not usages and not opencode:
+            no_data = Gtk.MenuItem(label="No data")
+            no_data.set_sensitive(False)
+            menu.append(no_data)
         else:
             for i, usage in enumerate(usages):
                 if i > 0:
                     menu.append(Gtk.SeparatorMenuItem())
-                item = self._provider_menu_item(usage)
-                menu.append(item)
+                menu.append(self._provider_item(usage))
 
             if opencode:
                 menu.append(Gtk.SeparatorMenuItem())
-                item = self._opencode_menu_item(opencode)
-                menu.append(item)
+                menu.append(self._opencode_item(opencode))
 
+        # ── Actions ──
         menu.append(Gtk.SeparatorMenuItem())
+        actions = Gtk.MenuItem(label="Actions ▸")
+        sub = Gtk.Menu()
 
-        # Actions
-        actions = Gtk.MenuItem(label="Actions ▶")
-        actions_sub = Gtk.Menu()
+        refresh = Gtk.MenuItem(label="🔄  Refresh now")
+        refresh.connect("activate", lambda *_: self.on_refresh())
+        sub.append(refresh)
 
-        refresh_item = Gtk.MenuItem(label="🔄  Refresh now")
-        refresh_item.connect("activate", lambda *_: self.on_refresh())
-        actions_sub.append(refresh_item)
+        settings = Gtk.MenuItem(label="⚙️  Open settings")
+        settings.connect("activate", lambda *_: self._open_settings())
+        sub.append(settings)
 
-        settings_item = Gtk.MenuItem(label="⚙️  Open settings")
-        settings_item.connect("activate", lambda *_: self._open_settings())
-        actions_sub.append(settings_item)
+        logs = Gtk.MenuItem(label="📄  Open logs")
+        logs.connect("activate", lambda *_: self._open_logs())
+        sub.append(logs)
 
-        logs_item = Gtk.MenuItem(label="📄  Open logs")
-        logs_item.connect("activate", lambda *_: self._open_logs())
-        actions_sub.append(logs_item)
+        about = Gtk.MenuItem(label="ℹ️  About")
+        about.connect("activate", lambda *_: self._show_about())
+        sub.append(about)
 
-        about_item = Gtk.MenuItem(label="ℹ️  About")
-        about_item.connect("activate", lambda *_: self._show_about())
-        actions_sub.append(about_item)
-
-        actions.set_submenu(actions_sub)
+        actions.set_submenu(sub)
         menu.append(actions)
 
         menu.append(Gtk.SeparatorMenuItem())
-
-        quit_item = Gtk.MenuItem(label="⏻  Quit")
-        quit_item.connect("activate", lambda *_: self.on_quit())
-        menu.append(quit_item)
+        quit_it = Gtk.MenuItem(label="⏻  Quit")
+        quit_it.connect("activate", lambda *_: self.on_quit())
+        menu.append(quit_it)
 
         menu.show_all()
         return menu
 
-    def _build_header_text(
+    # ── Header (plain text) ──
+
+    def _build_header_label(
         self,
         usages: list[ProviderUsage],
         opencode: Optional[OpenCodeStats],
@@ -198,14 +178,12 @@ class TrayApp:
     ) -> str:
         parts: list[str] = []
 
-        # Worst provider
         worst_name = ""
         worst_pct = 0
         for u in usages:
-            if u.primary:
-                if u.primary.used_percent > worst_pct:
-                    worst_pct = u.primary.used_percent
-                    worst_name = u.provider.capitalize()
+            if u.primary and u.primary.used_percent > worst_pct:
+                worst_pct = u.primary.used_percent
+                worst_name = u.provider.capitalize()
         if opencode:
             for limit in opencode.limits:
                 if limit.used_percent is not None and limit.used_percent > worst_pct:
@@ -213,158 +191,128 @@ class TrayApp:
                     worst_name = "OpenCode"
 
         if worst_name:
-            color = _color_for_pct(worst_pct)
-            parts.append(f'<span foreground="{color}">●</span> <b>{worst_name}</b> {worst_pct}%')
+            parts.append(f"{worst_name} {worst_pct}%")
 
-        # Next reset
         if next_reset:
-            parts.append(f'<span foreground="{_COLOR_INFO}">⏱</span> {next_reset}')
+            parts.append(f"Next: {next_reset}")
 
-        return "  |  ".join(parts) if parts else ""
+        return "  |  ".join(parts)
 
-    def _provider_menu_item(self, usage: ProviderUsage) -> Gtk.MenuItem:
+    # ── Provider top-level item (plain text label + submenu) ──
+
+    def _provider_item(self, usage: ProviderUsage) -> Gtk.MenuItem:
         is_stale = usage.error and "stale" in usage.error.lower()
-
         label = usage.provider.capitalize()
+
         if usage.version:
             label += f" {usage.version}"
 
         if usage.error and not is_stale:
-            label += " ⚠"
+            label = f"⚠ {label}"
         elif usage.primary:
             pct = usage.primary.used_percent
-            color = _color_for_pct(pct)
-            label = f'<span foreground="{color}">●</span> {label}'
+            bar = _block_bar(pct, width=6)
+            label = f"{bar}  {label}  {pct}%"
+        else:
+            label = f"○ {label}"
 
-        item = Gtk.MenuItem()
-        lbl = Gtk.Label()
-        lbl.set_markup(label)
-        lbl.set_halign(Gtk.Align.START)
-        lbl.set_margin_start(8)
-        item.add(lbl)
-
+        item = Gtk.MenuItem(label=label)
         submenu = Gtk.Menu()
 
         if usage.error:
             err_text = usage.error
             if is_stale:
-                err_markup = _pango_label(f"⚠ {err_text}", color=_COLOR_STALE)
+                err_label = f"⚠ {err_text}"
             else:
-                err_markup = _pango_label(f"⚠ {err_text}", color=_COLOR_CRIT)
-            err_item = Gtk.MenuItem()
-            err_lbl = Gtk.Label()
-            err_lbl.set_markup(err_markup)
-            err_lbl.set_halign(Gtk.Align.START)
-            err_lbl.set_margin_start(12)
-            err_item.add(err_lbl)
+                err_label = f"⚠ {err_text}"
+            err_item = Gtk.MenuItem(label=err_label)
             err_item.set_sensitive(False)
             submenu.append(err_item)
         else:
             if usage.account_email:
-                self._add_markup_row(submenu, f"Account: {usage.account_email}")
+                self._plain_row(submenu, f"Account: {usage.account_email}")
             if usage.login_method:
-                self._add_markup_row(submenu, f"Plan: {usage.login_method}", color=_COLOR_INFO)
+                self._plain_row(submenu, f"Plan: {usage.login_method}")
             if usage.credits_remaining is not None:
-                self._add_markup_row(submenu, f"Credits: {usage.credits_remaining}")
+                self._plain_row(submenu, f"Credits: {usage.credits_remaining}")
 
             if usage.primary:
-                submenu.append(self._window_item("Session", usage.primary, is_stale))
+                submenu.append(self._window_item("Session", usage.primary))
             if usage.secondary:
-                submenu.append(self._window_item("Weekly", usage.secondary, is_stale))
+                submenu.append(self._window_item("Weekly", usage.secondary))
             if usage.tertiary:
-                submenu.append(self._window_item("Tertiary", usage.tertiary, is_stale))
+                submenu.append(self._window_item("Tertiary", usage.tertiary))
 
             if usage.updated_at:
                 age = datetime.now(timezone.utc) - usage.updated_at
-                age_text = self._human_age(age)
-                self._add_markup_row(submenu, f"Updated {age_text}", color=_COLOR_STALE, size="smaller")
+                self._plain_row(submenu, f"Updated {_human_age(age)}", sensitive=False)
 
             self._append_open_item(submenu, usage.provider)
 
         item.set_submenu(submenu)
         return item
 
-    def _opencode_menu_item(self, stats: OpenCodeStats) -> Gtk.MenuItem:
+    # ── OpenCode top-level item ──
+
+    def _opencode_item(self, stats: OpenCodeStats) -> Gtk.MenuItem:
         if stats.error:
-            item = Gtk.MenuItem()
-            lbl = Gtk.Label()
-            lbl.set_markup(_pango_label(f"OpenCode ⚠ {stats.error}", color=_COLOR_CRIT))
-            lbl.set_halign(Gtk.Align.START)
-            lbl.set_margin_start(8)
-            item.add(lbl)
+            item = Gtk.MenuItem(label=f"⚠ OpenCode: {stats.error}")
             submenu = Gtk.Menu()
-            err = Gtk.MenuItem(label=f"Error: {stats.error}")
+            err = Gtk.MenuItem(label=stats.error)
             err.set_sensitive(False)
             submenu.append(err)
             item.set_submenu(submenu)
             return item
 
         worst = max((limit.used_percent or 0) for limit in stats.limits)
-        color = _color_for_pct(worst)
-        item = Gtk.MenuItem()
-        lbl = Gtk.Label()
-        lbl.set_markup(f'<span foreground="{color}">●</span> OpenCode Go')
-        lbl.set_halign(Gtk.Align.START)
-        lbl.set_margin_start(8)
-        item.add(lbl)
+        bar = _block_bar(worst, width=6)
+        label = f"{bar}  OpenCode Go  {worst}%"
+        item = Gtk.MenuItem(label=label)
         submenu = Gtk.Menu()
 
-        self._add_markup_row(submenu, f"Plan: {stats.plan}", color=_COLOR_INFO)
+        self._plain_row(submenu, f"Plan: {stats.plan}")
         if stats.model_count:
-            self._add_markup_row(submenu, f"Models: {stats.model_count}")
+            self._plain_row(submenu, f"Models: {stats.model_count}")
 
         for limit in stats.limits:
             if limit.used_percent is None:
-                text = f"{limit.name}: ${limit.amount_usd}"
-                self._add_markup_row(submenu, text)
+                self._plain_row(submenu, f"{limit.name}: ${limit.amount_usd}")
             else:
                 pct = limit.used_percent
-                bar = _pango_bar(pct)
+                bar = _block_bar(pct, width=10)
                 used_usd = limit.amount_usd * pct / 100
                 remaining_usd = max(0, limit.amount_usd - used_usd)
                 reset = limit.reset_description or ""
                 if reset:
-                    reset = f' <span foreground="{_COLOR_STALE}">| {reset}</span>'
-                text = f"{limit.name}: {bar}  ${used_usd:.0f}/${limit.amount_usd}{reset}"
-                self._add_markup_row(submenu, text)
+                    reset = f"  |  {reset}"
+                text = f"{limit.name}: {bar}  {pct}%  ${used_usd:.0f}/${limit.amount_usd}{reset}"
+                self._plain_row(submenu, text)
 
         if not stats.usage_available:
-            self._add_markup_row(submenu, "Set OPENCODE_AUTH_COOKIE for live usage", color=_COLOR_STALE)
+            self._plain_row(submenu, "Set OPENCODE_AUTH_COOKIE for live usage")
 
         self._append_open_item(submenu, "opencode-go")
         item.set_submenu(submenu)
         return item
 
-    def _window_item(self, name: str, window: UsageWindow, stale: bool = False) -> Gtk.MenuItem:
+    # ── Submenu helpers ──
+
+    def _window_item(self, name: str, window: UsageWindow) -> Gtk.MenuItem:
         pct = window.used_percent
-        bar = _pango_bar(pct)
+        bar = _block_bar(pct, width=10)
         reset = window.reset_description or ""
         if not reset and window.resets_at:
-            reset = _format_time_left(window.resets_at)
-
-        color = _COLOR_STALE if stale else _COLOR_FG
-        text = f'<span foreground="{color}">{name}:</span> {bar}'
+            reset = _time_left(window.resets_at)
+        text = f"{name}: {bar}  {pct}%"
         if reset:
-            text += f'  <span foreground="{_COLOR_STALE}">{reset}</span>'
-
-        item = Gtk.MenuItem()
-        lbl = Gtk.Label()
-        lbl.set_markup(text)
-        lbl.set_halign(Gtk.Align.START)
-        lbl.set_margin_start(12)
-        item.add(lbl)
+            text += f"  ({reset})"
+        item = Gtk.MenuItem(label=text)
         item.set_sensitive(False)
         return item
 
-    def _add_markup_row(self, menu: Gtk.Menu, text: str, color: Optional[str] = None, size: Optional[str] = None) -> None:
-        item = Gtk.MenuItem()
-        lbl = Gtk.Label()
-        markup = _pango_label(text, color=color, size=size)
-        lbl.set_markup(markup)
-        lbl.set_halign(Gtk.Align.START)
-        lbl.set_margin_start(12)
-        item.add(lbl)
-        item.set_sensitive(False)
+    def _plain_row(self, menu: Gtk.Menu, text: str, sensitive: bool = False) -> None:
+        item = Gtk.MenuItem(label=text)
+        item.set_sensitive(sensitive)
         menu.append(item)
 
     def _append_open_item(self, menu: Gtk.Menu, provider: str) -> None:
@@ -372,13 +320,13 @@ class TrayApp:
         if not url:
             return
         menu.append(Gtk.SeparatorMenuItem())
-        open_item = Gtk.MenuItem(label="🌐  Open dashboard")
-        open_item.connect("activate", lambda *_: webbrowser.open(url))
-        menu.append(open_item)
+        item = Gtk.MenuItem(label="🌐  Open dashboard")
+        item.connect("activate", lambda *_: webbrowser.open(url))
+        menu.append(item)
 
-    # ──────────────────────────────────────────────────────────────
-    # Actions
-    # ──────────────────────────────────────────────────────────────
+    # ═══════════════════════════════════════════════════════════════
+    #  Actions
+    # ═══════════════════════════════════════════════════════════════
 
     def _open_settings(self) -> None:
         path = os.path.expanduser("~/.config/codexbar-linux/config.json")
@@ -390,7 +338,11 @@ class TrayApp:
     def _open_logs(self) -> None:
         log_dir = os.path.expanduser("~/.local/share/codexbar-linux/log")
         if os.path.exists(log_dir):
-            subprocess.Popen(["xdg-open", log_dir], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            subprocess.Popen(
+                ["xdg-open", log_dir],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
         else:
             logger.warning("Log directory not found: %s", log_dir)
 
@@ -404,15 +356,14 @@ class TrayApp:
         dialog.run()
         dialog.destroy()
 
-    # ──────────────────────────────────────────────────────────────
-    # Icon & label logic
-    # ──────────────────────────────────────────────────────────────
+    # ═══════════════════════════════════════════════════════════════
+    #  Icon / label
+    # ═══════════════════════════════════════════════════════════════
 
     def _icon_for_worst(self, worst_pct: int) -> str:
         return self.icon_paths.get(_status_icon_name(worst_pct), "")
 
     def _tray_label(self, usages: list[ProviderUsage], opencode: Optional[OpenCodeStats]) -> str:
-        """Compact label for the tray (e.g. '93%')."""
         worst = 0
         for u in usages:
             if u.primary:
@@ -421,13 +372,11 @@ class TrayApp:
             for limit in opencode.limits:
                 if limit.used_percent is not None:
                     worst = max(worst, limit.used_percent)
-        if worst > 0:
-            return f"{worst}%"
-        return ""
+        return f"{worst}%" if worst > 0 else ""
 
-    # ──────────────────────────────────────────────────────────────
-    # Countdown timer
-    # ──────────────────────────────────────────────────────────────
+    # ═══════════════════════════════════════════════════════════════
+    #  Countdown timer
+    # ═══════════════════════════════════════════════════════════════
 
     def _start_countdown(self) -> None:
         if self._countdown_tag:
@@ -435,7 +384,6 @@ class TrayApp:
         self._countdown_tag = GLib.timeout_add(60_000, self._on_countdown_tick)
 
     def _on_countdown_tick(self) -> bool:
-        """Called every 60s: rebuild menu with updated countdowns, no API call."""
         if self.indicator is None:
             return False
         self.menu = self._build_menu(self._last_usages, self._last_opencode, self._last_next_reset)
@@ -447,9 +395,9 @@ class TrayApp:
             GLib.source_remove(self._countdown_tag)
             self._countdown_tag = 0
 
-    # ──────────────────────────────────────────────────────────────
-    # Public API
-    # ──────────────────────────────────────────────────────────────
+    # ═══════════════════════════════════════════════════════════════
+    #  Public API
+    # ═══════════════════════════════════════════════════════════════
 
     def update(
         self,
@@ -509,21 +457,3 @@ class TrayApp:
     def quit(self) -> None:
         self._stop_countdown()
         Gtk.main_quit()
-
-    # ──────────────────────────────────────────────────────────────
-    # Helpers
-    # ──────────────────────────────────────────────────────────────
-
-    @staticmethod
-    def _human_age(delta) -> str:
-        secs = int(delta.total_seconds())
-        if secs < 60:
-            return "just now"
-        mins = secs // 60
-        if mins < 60:
-            return f"{mins}m ago"
-        hrs = mins // 60
-        if hrs < 24:
-            return f"{hrs}h ago"
-        days = hrs // 24
-        return f"{days}d ago"
