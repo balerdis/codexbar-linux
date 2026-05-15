@@ -1,10 +1,18 @@
-"""Wrapper around the official codexbar CLI."""
+"""Wrapper around the official codexbar CLI.
+
+For Codex we now bypass the official CLI entirely and hit the OpenAI
+OAuth API directly, because codexbar v0.24 on Linux only supports the
+CLI PTY source which broke with Codex CLI 0.128.0+.
+"""
 
 import json
+import os
 import subprocess
+import urllib.error
+import urllib.request
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Optional
 
 from .path_env import enriched_env
@@ -35,6 +43,167 @@ class ProviderUsage:
 
 # Providers known to work on Linux via codexbar CLI
 _LINUX_PROVIDERS = ["codex", "claude", "gemini", "kiro"]
+
+
+# ---------------------------------------------------------------------------
+# Codex OAuth direct fetch (bypasses broken codexbar CLI on Linux)
+# ---------------------------------------------------------------------------
+
+
+def _load_codex_auth_token() -> Optional[str]:
+    """Read the access token from ~/.codex/auth.json."""
+    auth_path = os.path.expanduser("~/.codex/auth.json")
+    try:
+        with open(auth_path, "r", encoding="utf-8") as f:
+            data = json.load(f)
+    except (OSError, json.JSONDecodeError):
+        return None
+
+    # Newer format: tokens dict
+    tokens = data.get("tokens")
+    if isinstance(tokens, dict):
+        token = tokens.get("access_token", "")
+        if token:
+            return token
+
+    # Legacy / API-key only format
+    api_key = data.get("OPENAI_API_KEY", "")
+    if api_key:
+        return api_key
+
+    return None
+
+
+def _fetch_codex_oauth() -> list[ProviderUsage]:
+    """Fetch Codex usage directly from OpenAI wham/usage API."""
+    token = _load_codex_auth_token()
+    if not token:
+        return [
+            ProviderUsage(
+                provider="codex",
+                source="oauth",
+                error="No access token found in ~/.codex/auth.json",
+            )
+        ]
+
+    url = "https://chatgpt.com/backend-api/wham/usage"
+    headers = {
+        "Authorization": f"Bearer {token}",
+        "Accept": "application/json",
+    }
+    req = urllib.request.Request(url, headers=headers)
+
+    try:
+        with urllib.request.urlopen(req, timeout=15) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+    except urllib.error.HTTPError as exc:
+        body = exc.read().decode("utf-8", errors="replace")[:300]
+        return [
+            ProviderUsage(
+                provider="codex",
+                source="oauth",
+                error=f"wham/usage HTTP {exc.code}: {body}",
+            )
+        ]
+    except urllib.error.URLError as exc:
+        return [
+            ProviderUsage(
+                provider="codex",
+                source="oauth",
+                error=f"wham/usage network error: {exc.reason}",
+            )
+        ]
+    except json.JSONDecodeError as exc:
+        return [
+            ProviderUsage(
+                provider="codex",
+                source="oauth",
+                error=f"wham/usage JSON decode: {exc}",
+            )
+        ]
+
+    # Parse response into ProviderUsage
+    now = datetime.now(timezone.utc)
+
+    email = data.get("email") or data.get("account_id")
+    plan = data.get("plan_type", "")
+
+    # Credits
+    credits_info = data.get("credits") or {}
+    credits_remaining: Optional[int] = None
+    if isinstance(credits_info, dict):
+        balance = credits_info.get("balance")
+        if balance is not None:
+            try:
+                credits_remaining = int(balance)
+            except (ValueError, TypeError):
+                credits_remaining = None
+
+    # Rate limits: codex returns primary_window (5h) and secondary_window (weekly)
+    rate_limit = data.get("rate_limit") or {}
+
+    def _parse_window_from_api(win_data: dict) -> Optional[UsageWindow]:
+        if not win_data:
+            return None
+        pct = win_data.get("used_percent")
+        if pct is None:
+            return None
+        try:
+            pct = int(pct)
+        except (ValueError, TypeError):
+            pct = 0
+
+        window_secs = win_data.get("limit_window_seconds")
+        window_minutes = None
+        if isinstance(window_secs, (int, float)):
+            window_minutes = int(window_secs // 60)
+
+        reset_desc = ""
+        resets_at: Optional[datetime] = None
+        reset_after = win_data.get("reset_after_seconds")
+        if isinstance(reset_after, (int, float)):
+            resets_at = now + __import__("datetime").timedelta(seconds=reset_after)
+            mins = int(reset_after // 60)
+            if mins < 60:
+                reset_desc = f"resets in {mins}m"
+            elif mins < 1440:
+                reset_desc = f"resets in {mins // 60}h"
+            else:
+                reset_desc = f"resets in {mins // 1440}d"
+        else:
+            # Fallback: try unix timestamp reset_at
+            reset_ts = win_data.get("reset_at")
+            if isinstance(reset_ts, (int, float)):
+                resets_at = datetime.fromtimestamp(reset_ts, tz=timezone.utc)
+                reset_desc = "resets soon"
+
+        return UsageWindow(
+            used_percent=pct,
+            window_minutes=window_minutes,
+            reset_description=reset_desc,
+            resets_at=resets_at,
+        )
+
+    primary = _parse_window_from_api(rate_limit.get("primary_window")) if isinstance(rate_limit, dict) else None
+    secondary = _parse_window_from_api(rate_limit.get("secondary_window")) if isinstance(rate_limit, dict) else None
+
+    return [
+        ProviderUsage(
+            provider="codex",
+            source="oauth",
+            account_email=email,
+            login_method=plan,
+            primary=primary,
+            secondary=secondary,
+            credits_remaining=credits_remaining,
+            updated_at=now,
+        )
+    ]
+
+
+# ---------------------------------------------------------------------------
+# Generic codexbar CLI wrapper (used for claude / gemini / kiro)
+# ---------------------------------------------------------------------------
 
 
 def _parse_window(data: dict) -> Optional[UsageWindow]:
@@ -90,8 +259,15 @@ def _parse_item(item: dict) -> ProviderUsage:
 
 def _run_codexbar(provider: str) -> list[ProviderUsage]:
     """Run codexbar for a single provider, forcing CLI source where possible."""
+    # NOTE(caio, 2026-05-15): Codex CLI 0.128.0+ removed the interactive TUI flags
+    # (-s read-only, -a untrusted) and the /status command. The official codexbar
+    # v0.24 on Linux only supports CLI PTY and therefore breaks. We bypass it
+    # entirely for "codex" and hit the OpenAI OAuth API directly.
+    if provider == "codex":
+        return _fetch_codex_oauth()
+
     cmd = ["codexbar", "usage", "--provider", provider, "--format", "json"]
-    if provider in ("codex", "claude"):
+    if provider == "claude":
         cmd += ["--source", "cli"]
 
     env = enriched_env()

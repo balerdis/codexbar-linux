@@ -6,7 +6,7 @@ GTK/AppIndicator tray icon.
 
 ## Supported Providers
 
-- **Codex** (via `codex-cli`)
+- **Codex** (via OpenAI OAuth API directly — no longer depends on `codex-cli` since 0.128.0+ broke the PTY /status interface)
 - **Claude** (via `claude` CLI)
 - **Gemini** (via API)
 - **Kiro** (via `kiro-cli`)
