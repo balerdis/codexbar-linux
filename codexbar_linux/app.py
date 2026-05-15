@@ -13,8 +13,10 @@ gi.require_version("Gtk", "3.0")
 gi.require_version("Notify", "0.7")
 from gi.repository import GLib, Notify
 
+from .codexbar import fetch_all
 from .config import AppConfig, load_config
-from .codexbar import ProviderUsage, fetch_all
+from .core.logging import install_thread_exception_hook, setup_logging
+from .core.models import ProviderUsage
 from .icons import detect_gnome_theme, ensure_icons
 from .opencode_provider import OpenCodeStats, fetch_opencode_stats
 from .state import append_history, load_state, save_state, snapshot
@@ -24,7 +26,10 @@ logger = logging.getLogger("codexbar-linux")
 
 
 class CodexBarLinuxApp:
-    def __init__(self):
+    def __init__(self, verbose: bool = False):
+        setup_logging(verbose=verbose)
+        install_thread_exception_hook()
+
         self.config: AppConfig = load_config()
         self._state = load_state()
         theme = detect_gnome_theme()

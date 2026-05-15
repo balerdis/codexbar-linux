@@ -5,13 +5,14 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from .codexbar import ProviderUsage
+from .core.models import ProviderUsage
 from .opencode_provider import OpenCodeStats
 
 
 STATE_DIR = Path.home() / ".local/share/codexbar-linux"
 STATE_PATH = STATE_DIR / "state.json"
 HISTORY_PATH = STATE_DIR / "history.jsonl"
+MAX_HISTORY_LINES = 10_000
 
 
 def load_state() -> dict[str, Any]:
@@ -23,8 +24,19 @@ def load_state() -> dict[str, Any]:
 
 def save_state(state: dict[str, Any]) -> None:
     STATE_DIR.mkdir(parents=True, exist_ok=True)
-    STATE_PATH.write_text(json.dumps(state, indent=2, sort_keys=True))
-    STATE_PATH.chmod(0o600)
+    text = json.dumps(state, indent=2, sort_keys=True)
+    # Only write if content changed
+    if STATE_PATH.exists():
+        try:
+            existing = STATE_PATH.read_text()
+            if existing == text:
+                return
+        except OSError:
+            pass
+    STATE_PATH.write_text(text)
+    # Set restrictive permissions only on creation
+    if not STATE_PATH.exists() or STATE_PATH.stat().st_mode & 0o077:
+        STATE_PATH.chmod(0o600)
 
 
 def _dt(value: datetime | None) -> str | None:
@@ -91,6 +103,30 @@ def snapshot(usages: list[ProviderUsage], opencode: OpenCodeStats | None) -> dic
 
 def append_history(data: dict[str, Any]) -> None:
     STATE_DIR.mkdir(parents=True, exist_ok=True)
+    line = json.dumps(data, sort_keys=True) + "\n"
     with HISTORY_PATH.open("a") as f:
-        f.write(json.dumps(data, sort_keys=True) + "\n")
-    HISTORY_PATH.chmod(0o600)
+        f.write(line)
+    # Rotate if too large
+    _rotate_history_if_needed()
+
+
+def _rotate_history_if_needed() -> None:
+    """Keep history file under MAX_HISTORY_LINES by dropping oldest entries."""
+    if not HISTORY_PATH.exists():
+        return
+    try:
+        with HISTORY_PATH.open("r") as f:
+            lines = f.readlines()
+    except OSError:
+        return
+    if len(lines) <= MAX_HISTORY_LINES:
+        return
+    # Keep the newest lines
+    keep = lines[-MAX_HISTORY_LINES:]
+    tmp = HISTORY_PATH.with_suffix(".jsonl.tmp")
+    try:
+        tmp.write_text("".join(keep))
+        tmp.replace(HISTORY_PATH)
+        HISTORY_PATH.chmod(0o600)
+    except OSError:
+        pass

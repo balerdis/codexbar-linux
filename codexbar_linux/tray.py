@@ -12,7 +12,7 @@ gi.require_version("AyatanaAppIndicator3", "0.1")
 from gi.repository import AyatanaAppIndicator3 as AppIndicator3
 from gi.repository import GLib, Gtk
 
-from .codexbar import ProviderUsage, UsageWindow
+from .core.models import ProviderUsage, UsageWindow
 from .opencode_provider import OpenCodeStats
 
 logger = logging.getLogger("codexbar-linux")

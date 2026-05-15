@@ -1,8 +1,9 @@
 """Local configuration for codexbar-linux."""
 
 import json
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Optional
 
 
 CONFIG_PATH = Path.home() / ".config/codexbar-linux/config.json"
@@ -16,17 +17,13 @@ class AppConfig:
     threshold_critical: int = 95
     reset_drop_percent: int = 50
     recovery_below_percent: int = 50
-    open_urls: dict[str, str] = None
-
-    def __post_init__(self) -> None:
-        if self.open_urls is None:
-            self.open_urls = {
-                "codex": "https://chatgpt.com/codex/settings/usage",
-                "claude": "https://claude.ai/settings/usage",
-                "gemini": "https://aistudio.google.com/",
-                "kiro": "https://kiro.dev/",
-                "opencode-go": "https://opencode.ai/workspace/wrk_01KEAF6115M0KXGH91W0881STM/go",
-            }
+    open_urls: dict[str, str] = field(default_factory=lambda: {
+        "codex": "https://chatgpt.com/codex/settings/usage",
+        "claude": "https://claude.ai/settings/usage",
+        "gemini": "https://aistudio.google.com/",
+        "kiro": "https://kiro.dev/",
+        "opencode-go": "https://opencode.ai/workspace/wrk_01KEAF6115M0KXGH91W0881STM/go",
+    })
 
 
 def load_config() -> AppConfig:

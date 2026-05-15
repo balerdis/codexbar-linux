@@ -15,9 +15,12 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Optional
 
+from .core.resilience import RetryConfig, retry
+
 
 OPENCODE_GO_MODELS_URL = "https://opencode.ai/zen/go/v1/models"
 DEFAULT_WORKSPACE_ID = "wrk_01KEAF6115M0KXGH91W0881STM"
+USER_AGENT = "Mozilla/5.0 (X11; Linux x86_64) codexbar-linux/0.2"
 
 
 @dataclass
@@ -68,7 +71,7 @@ def _load_dashboard_cookie() -> Optional[str]:
     """Load opencode.ai dashboard auth cookie from env or a local private file."""
     raw = os.environ.get("OPENCODE_AUTH_COOKIE", "").strip()
     if raw:
-        return raw
+        return _sanitize_cookie(raw)
 
     cookie_path = Path.home() / ".local/share/codexbar-linux/opencode_auth_cookie"
     try:
@@ -78,7 +81,14 @@ def _load_dashboard_cookie() -> Optional[str]:
         raw = cookie_path.read_text().strip()
     except OSError:
         return None
-    return raw or None
+    return _sanitize_cookie(raw) if raw else None
+
+
+def _sanitize_cookie(value: str) -> Optional[str]:
+    """Reject cookies that contain newlines (header injection)."""
+    if "\r" in value or "\n" in value:
+        return None
+    return value
 
 
 def _workspace_id() -> str:
@@ -93,6 +103,7 @@ def _workspace_id() -> str:
     return DEFAULT_WORKSPACE_ID
 
 
+@retry(RetryConfig(max_tries=3, backoff=1.0))
 def _validate_go_api_key() -> tuple[int, Optional[str]]:
     key = _load_api_key()
     if not key:
@@ -103,7 +114,7 @@ def _validate_go_api_key() -> tuple[int, Optional[str]]:
         headers={
             "Authorization": f"Bearer {key}",
             "Accept": "application/json",
-            "User-Agent": "codexbar-linux/0.1",
+            "User-Agent": USER_AGENT,
         },
     )
     try:
@@ -118,12 +129,13 @@ def _validate_go_api_key() -> tuple[int, Optional[str]]:
     return (len(models) if isinstance(models, list) else 0), None
 
 
+@retry(RetryConfig(max_tries=2, backoff=1.0))
 def _dashboard_html(cookie: str, workspace_id: str) -> str:
     cookie_header = cookie if "=" in cookie else f"auth={cookie}"
     req = urllib.request.Request(
         f"https://opencode.ai/workspace/{workspace_id}/go",
         headers={
-            "User-Agent": "Mozilla/5.0 (X11; Linux x86_64) codexbar-linux/0.1",
+            "User-Agent": USER_AGENT,
             "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
             "Cookie": cookie_header,
         },
@@ -182,13 +194,9 @@ def _scrape_usage(workspace_id: str) -> Optional[tuple[GoLimitWindow, ...]]:
     return tuple(windows) if found else None
 
 
-def _looks_like_login_page(workspace_id: str) -> bool:
-    cookie = _load_dashboard_cookie()
-    if not cookie:
-        return False
-    raw = _dashboard_html(cookie, workspace_id)
-    text = _strip_tags(raw).lower()
-    return "sign in" in text or "login" in text or "entrar" in text or "auth" in text
+def _is_login_page(text: str) -> bool:
+    lower = text.lower()
+    return "sign in" in lower or "login" in lower or "entrar" in lower or "auth" in lower
 
 
 def fetch_opencode_stats(days: int = 7) -> OpenCodeStats:
@@ -199,8 +207,12 @@ def fetch_opencode_stats(days: int = 7) -> OpenCodeStats:
     workspace_id = _workspace_id()
     stats = OpenCodeStats(model_count=model_count, workspace_id=workspace_id, error=api_error)
 
+    cookie = _load_dashboard_cookie()
+    if not cookie:
+        return stats
+
     try:
-        scraped = _scrape_usage(workspace_id)
+        raw = _dashboard_html(cookie, workspace_id)
     except urllib.error.HTTPError as exc:
         stats.error = stats.error or f"OpenCode dashboard returned HTTP {exc.code}"
         return stats
@@ -208,10 +220,27 @@ def fetch_opencode_stats(days: int = 7) -> OpenCodeStats:
         stats.error = stats.error or f"OpenCode dashboard error: {exc}"
         return stats
 
-    if scraped:
-        stats.limits = scraped
-        stats.usage_available = True
-    elif _load_dashboard_cookie() and _looks_like_login_page(workspace_id):
+    text = _strip_tags(raw)
+
+    if _is_login_page(text):
         stats.cookie_expired = True
         stats.error = stats.error or "OpenCode dashboard cookie expired"
+        return stats
+
+    scraped = []
+    specs = [
+        ("5 hour", 12, "$12 of usage every 5 hours", ("Rolling usage", "5 hour", "5-hour", "Uso Contínuo", "Uso Continuo")),
+        ("Weekly", 30, "$30 of usage per week", ("Weekly usage", "Weekly", "Uso Semanal")),
+        ("Monthly", 60, "$60 of usage per month", ("Monthly usage", "Monthly", "Uso Mensal")),
+    ]
+    found = False
+    for name, amount, description, labels in specs:
+        percent, reset = _parse_window(text, labels)
+        if percent is not None:
+            found = True
+        scraped.append(GoLimitWindow(name, amount, description, percent, reset))
+
+    if found:
+        stats.limits = tuple(scraped)
+        stats.usage_available = True
     return stats

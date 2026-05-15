@@ -2,7 +2,6 @@
 
 import argparse
 import json
-import logging
 
 
 def _json_output() -> None:
@@ -16,19 +15,16 @@ def _json_output() -> None:
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--json", action="store_true", help="Print one usage snapshot as JSON and exit")
+    parser.add_argument("--verbose", "-v", action="store_true", help="Enable debug logging")
     args = parser.parse_args()
 
     if args.json:
         _json_output()
         return
 
-    logging.basicConfig(
-        level=logging.INFO,
-        format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
-    )
     from .app import CodexBarLinuxApp
 
-    app = CodexBarLinuxApp()
+    app = CodexBarLinuxApp(verbose=args.verbose)
     try:
         app.run()
     except KeyboardInterrupt:
