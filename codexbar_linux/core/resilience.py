@@ -19,6 +19,7 @@ class RetryConfig:
             urllib.error.URLError,
             TimeoutError,
             ConnectionError,
+            RuntimeError,
         ),
     ):
         self.max_tries = max(max_tries, 1)

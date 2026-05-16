@@ -7,6 +7,7 @@ import subprocess
 from typing import Optional
 
 from ..core.models import ProviderUsage, UsageWindow
+from ..core.resilience import RetryConfig, retry
 from ..path_env import enriched_env
 
 logger = logging.getLogger("codexbar-linux")
@@ -65,6 +66,7 @@ def _parse_item(item: dict) -> ProviderUsage:
     )
 
 
+@retry(RetryConfig(max_tries=3, backoff=1.0))
 def fetch_via_codexbar_cli(provider: str, force_cli: bool = False) -> list[ProviderUsage]:
     """Run the official codexbar CLI for a provider and parse JSON output."""
     cmd = ["codexbar", "usage", "--provider", provider, "--format", "json"]
@@ -94,7 +96,7 @@ def fetch_via_codexbar_cli(provider: str, force_cli: bool = False) -> list[Provi
         logger.error("codexbar CLI not found when executing for %s", provider)
         raise RuntimeError("codexbar CLI not found in PATH")
     except subprocess.TimeoutExpired:
-        logger.error("codexbar CLI timed out after 60s for provider %s", provider)
+        logger.error("codexbar CLI timed out after 15s for provider %s", provider)
         raise RuntimeError("codexbar CLI timed out")
 
     stdout = result.stdout.strip()
