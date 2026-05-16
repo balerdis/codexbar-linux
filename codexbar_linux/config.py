@@ -20,9 +20,12 @@ class AppConfig:
     open_urls: dict[str, str] = field(default_factory=lambda: {
         "codex": "https://chatgpt.com/codex/settings/usage",
         "claude": "https://claude.ai/settings/usage",
+        "claude-api": "https://console.anthropic.com/settings/usage",
         "gemini": "https://aistudio.google.com/",
         "kiro": "https://kiro.dev/",
+        "openai-api": "https://platform.openai.com/settings/organization/billing/overview",
         "opencode-go": "https://opencode.ai/workspace/wrk_01KEAF6115M0KXGH91W0881STM/go",
+        "zen": "https://opencode.ai/workspace/wrk_01KEAF6115M0KXGH91W0881STM/billing",
     })
 
 

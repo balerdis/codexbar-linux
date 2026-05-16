@@ -183,7 +183,7 @@ class TrayApp:
         for u in usages:
             if u.primary and u.primary.used_percent > worst_pct:
                 worst_pct = u.primary.used_percent
-                worst_name = u.provider.capitalize()
+                worst_name = self._DISPLAY_NAMES.get(u.provider, u.provider.capitalize())
         if opencode:
             for limit in opencode.limits:
                 if limit.used_percent is not None and limit.used_percent > worst_pct:
@@ -200,9 +200,19 @@ class TrayApp:
 
     # ── Provider top-level item (plain text label + submenu) ──
 
+    _DISPLAY_NAMES: dict[str, str] = {
+        "codex": "Codex",
+        "claude": "Claude",
+        "claude-api": "Claude API",
+        "gemini": "Gemini",
+        "kiro": "Kiro",
+        "openai-api": "OpenAI API",
+        "zen": "Zen",
+    }
+
     def _provider_item(self, usage: ProviderUsage) -> Gtk.MenuItem:
         is_stale = usage.error and "stale" in usage.error.lower()
-        label = usage.provider.capitalize()
+        label = self._DISPLAY_NAMES.get(usage.provider, usage.provider.capitalize())
 
         if usage.version:
             label += f" {usage.version}"
