@@ -134,10 +134,23 @@ def fetch_openai_api_usage() -> list[ProviderUsage]:
         for item in results:
             if not isinstance(item, dict):
                 continue
-            # Admin API costs are in cents (decimal string)
-            amount = item.get("amount")
-            if amount is not None:
-                total_cost_usd += float(amount) / 100.0
+            # Admin API costs: amount can be a string (cents) or a dict
+            raw_amount = item.get("amount")
+            if raw_amount is None:
+                continue
+            try:
+                if isinstance(raw_amount, dict):
+                    # If amount is a dict, try common keys
+                    for key in ("value", "amount", "total", "cost"):
+                        val = raw_amount.get(key)
+                        if val is not None:
+                            total_cost_usd += float(val) / 100.0
+                            break
+                else:
+                    total_cost_usd += float(raw_amount) / 100.0
+            except (ValueError, TypeError):
+                logger.debug("OpenAI API: skipping unparseable amount %r", raw_amount)
+                continue
 
     logger.info("OpenAI API: month-to-date cost $%.2f", total_cost_usd)
 

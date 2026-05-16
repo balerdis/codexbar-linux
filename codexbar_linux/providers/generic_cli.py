@@ -110,9 +110,10 @@ def fetch_via_codexbar_cli(provider: str, force_cli: bool = False) -> list[Provi
 
     if result.returncode != 0:
         logger.warning(
-            "codexbar CLI for %s exited with code %d. stderr: %s",
+            "codexbar CLI for %s exited with code %d. stdout: %r stderr: %r",
             provider,
             result.returncode,
+            stdout[:500],
             stderr[:500],
         )
 
