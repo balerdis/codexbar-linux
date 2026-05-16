@@ -10,6 +10,7 @@ import os
 import urllib.error
 import urllib.request
 from datetime import datetime, timezone
+from pathlib import Path
 from typing import Optional
 
 from ..core.models import ProviderUsage, UsageWindow
@@ -22,11 +23,21 @@ USER_AGENT = "Mozilla/5.0 (X11; Linux x86_64) codexbar-linux/0.2"
 
 
 def _load_api_key() -> Optional[str]:
-    """Load OpenAI API key from env (same as any OpenAI client)."""
+    """Load OpenAI API key from env or private file."""
     key = os.environ.get("OPENAI_API_KEY", "").strip()
     if key:
         return key
-    return None
+
+    key_path = Path.home() / ".local/share/codexbar-linux/openai_api_key"
+    try:
+        mode = key_path.stat().st_mode
+        if mode & 0o077:
+            logger.warning("OpenAI API key file %s has unsafe permissions", key_path)
+            return None
+        key = key_path.read_text().strip()
+    except OSError:
+        return None
+    return key if key else None
 
 
 @retry(RetryConfig(max_tries=3, backoff=1.0))
