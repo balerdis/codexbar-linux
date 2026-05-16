@@ -205,6 +205,7 @@ class TrayApp:
         "claude": "Claude",
         "claude-api": "Claude API",
         "gemini": "Gemini",
+        "gemini-api": "Gemini API",
         "kiro": "Kiro",
         "openai-api": "OpenAI API",
         "zen": "Zen",

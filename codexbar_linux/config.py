@@ -22,6 +22,7 @@ class AppConfig:
         "claude": "https://claude.ai/settings/usage",
         "claude-api": "https://console.anthropic.com/settings/usage",
         "gemini": "https://aistudio.google.com/",
+        "gemini-api": "https://aistudio.google.com/app/apikey",
         "kiro": "https://kiro.dev/",
         "openai-api": "https://platform.openai.com/settings/organization/billing/overview",
         "opencode-go": "https://opencode.ai/workspace/wrk_01KEAF6115M0KXGH91W0881STM/go",
