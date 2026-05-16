@@ -1,7 +1,8 @@
-"""OpenAI API Platform provider — fetches credit balance & usage.
+"""OpenAI API Platform provider — fetches organization usage & costs.
 
-Uses the undocumented /v1/dashboard/billing/credit_grants endpoint with a
-regular API key to show prepaid credit balance remaining.
+Uses the official OpenAI Admin API (/v1/organization/costs) which requires
+an Admin API key (not a regular API key). Generate one at:
+https://platform.openai.com/settings/organization/admin-keys
 """
 
 import json
@@ -22,17 +23,17 @@ OPENAI_API_BASE = "https://api.openai.com"
 USER_AGENT = "Mozilla/5.0 (X11; Linux x86_64) codexbar-linux/0.2"
 
 
-def _load_api_key() -> Optional[str]:
-    """Load OpenAI API key from env or private file."""
-    key = os.environ.get("OPENAI_API_KEY", "").strip()
+def _load_admin_key() -> Optional[str]:
+    """Load OpenAI Admin API key from env or private file."""
+    key = os.environ.get("OPENAI_ADMIN_API_KEY", "").strip()
     if key:
         return key
 
-    key_path = Path.home() / ".local/share/codexbar-linux/openai_api_key"
+    key_path = Path.home() / ".local/share/codexbar-linux/openai_admin_key"
     try:
         mode = key_path.stat().st_mode
         if mode & 0o077:
-            logger.warning("OpenAI API key file %s has unsafe permissions", key_path)
+            logger.warning("OpenAI admin key file %s has unsafe permissions", key_path)
             return None
         key = key_path.read_text().strip()
     except OSError:
@@ -42,22 +43,31 @@ def _load_api_key() -> Optional[str]:
 
 @retry(RetryConfig(max_tries=3, backoff=1.0))
 def fetch_openai_api_usage() -> list[ProviderUsage]:
-    """Fetch OpenAI API Platform credit balance."""
-    api_key = _load_api_key()
-    if not api_key:
+    """Fetch OpenAI organization costs for the current month."""
+    admin_key = _load_admin_key()
+    if not admin_key:
         return [
             ProviderUsage(
                 provider="openai-api",
-                source="api",
-                error="OPENAI_API_KEY not set",
+                source="admin-api",
+                error="OPENAI_ADMIN_API_KEY not set. Generate at platform.openai.com/settings/organization/admin-keys",
             )
         ]
 
-    url = f"{OPENAI_API_BASE}/v1/dashboard/billing/credit_grants"
+    now = datetime.now(timezone.utc)
+    # Start of current month
+    start_of_month = now.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+    start_ts = int(start_of_month.timestamp())
+    end_ts = int(now.timestamp())
+
+    url = (
+        f"{OPENAI_API_BASE}/v1/organization/costs"
+        f"?start_time={start_ts}&end_time={end_ts}&bucket_width=1d&limit=31"
+    )
     req = urllib.request.Request(
         url,
         headers={
-            "Authorization": f"Bearer {api_key}",
+            "Authorization": f"Bearer {admin_key}",
             "Accept": "application/json",
             "User-Agent": USER_AGENT,
         },
@@ -67,89 +77,79 @@ def fetch_openai_api_usage() -> list[ProviderUsage]:
         with urllib.request.urlopen(req, timeout=15) as response:
             data = json.loads(response.read().decode("utf-8"))
     except urllib.error.HTTPError as exc:
-        body = exc.read().decode("utf-8", "replace")[:300]
-        logger.warning("OpenAI API billing HTTP %s: %s", exc.code, body)
+        body = exc.read().decode("utf-8", "replace")[:500]
+        logger.warning("OpenAI Admin API HTTP %s: %s", exc.code, body)
         return [
             ProviderUsage(
                 provider="openai-api",
-                source="api",
-                error=f"OpenAI billing HTTP {exc.code}: {body}",
+                source="admin-api",
+                error=f"OpenAI Admin API HTTP {exc.code}: {body}",
             )
         ]
     except urllib.error.URLError as exc:
-        logger.warning("OpenAI API billing network error: %s", exc.reason)
+        logger.warning("OpenAI Admin API network error: %s", exc.reason)
         return [
             ProviderUsage(
                 provider="openai-api",
-                source="api",
-                error=f"OpenAI billing network error: {exc.reason}",
+                source="admin-api",
+                error=f"OpenAI Admin API network error: {exc.reason}",
             )
         ]
     except (TimeoutError, OSError) as exc:
-        logger.warning("OpenAI API billing timeout/OS error: %s", exc)
+        logger.warning("OpenAI Admin API timeout/OS error: %s", exc)
         return [
             ProviderUsage(
                 provider="openai-api",
-                source="api",
-                error=f"OpenAI billing timeout: {exc}",
+                source="admin-api",
+                error=f"OpenAI Admin API timeout: {exc}",
             )
         ]
     except Exception as exc:
-        logger.exception("OpenAI API billing unexpected error")
+        logger.exception("OpenAI Admin API unexpected error")
         return [
             ProviderUsage(
                 provider="openai-api",
-                source="api",
-                error=f"OpenAI billing unexpected error: {exc}",
+                source="admin-api",
+                error=f"OpenAI Admin API unexpected error: {exc}",
             )
         ]
 
-    grants = data.get("grants", [])
-    if not isinstance(grants, list) or not grants:
+    buckets = data.get("data", [])
+    if not isinstance(buckets, list):
         return [
             ProviderUsage(
                 provider="openai-api",
-                source="api",
-                error="No credit grants found",
+                source="admin-api",
+                error="Invalid costs response",
             )
         ]
 
-    # Sum up all grants
-    total_granted = 0.0
-    total_used = 0.0
-    for grant in grants:
-        if not isinstance(grant, dict):
+    total_cost_usd = 0.0
+    for bucket in buckets:
+        if not isinstance(bucket, dict):
             continue
-        granted = grant.get("grant_amount")
-        used = grant.get("used_amount")
-        if granted is not None:
-            total_granted += float(granted)
-        if used is not None:
-            total_used += float(used)
+        results = bucket.get("results", [])
+        if not isinstance(results, list):
+            continue
+        for item in results:
+            if not isinstance(item, dict):
+                continue
+            # Admin API costs are in cents (decimal string)
+            amount = item.get("amount")
+            if amount is not None:
+                total_cost_usd += float(amount) / 100.0
 
-    total_available = max(0.0, total_granted - total_used)
-    used_percent = 0
-    if total_granted > 0:
-        used_percent = min(100, int((total_used / total_granted) * 100))
-
-    logger.info(
-        "OpenAI API: granted=$%.2f used=$%.2f available=$%.2f (%d%%)",
-        total_granted,
-        total_used,
-        total_available,
-        used_percent,
-    )
+    logger.info("OpenAI API: month-to-date cost $%.2f", total_cost_usd)
 
     return [
         ProviderUsage(
             provider="openai-api",
-            source="api",
+            source="admin-api",
             primary=UsageWindow(
-                used_percent=used_percent,
-                reset_description=f"${total_used:.2f} / ${total_granted:.2f}",
+                used_percent=0,  # No fixed limit to compute percent against
+                reset_description=f"${total_cost_usd:.2f} this month",
             ),
-            balance_usd=total_available,
-            credits_remaining=int(total_available),
+            balance_usd=total_cost_usd,
             updated_at=datetime.now(timezone.utc),
         )
     ]
