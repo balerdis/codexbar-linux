@@ -1,7 +1,7 @@
 """High-level usage fetcher with circuit breaker and last-known-good cache."""
 
 import logging
-from concurrent.futures import ThreadPoolExecutor, as_completed
+from concurrent.futures import ThreadPoolExecutor, as_completed, wait
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Optional
@@ -88,14 +88,36 @@ def _stale_or_error(name: str, error_msg: str) -> ProviderUsage:
     return ProviderUsage(provider=name, source="", error=error_msg)
 
 
-def fetch_all() -> list[ProviderUsage]:
-    """Fetch usage for all providers with concurrency and resilience."""
+def fetch_all(total_timeout: float = 30.0) -> list[ProviderUsage]:
+    """Fetch usage for all providers with concurrency and resilience.
+
+    Uses up to 5 parallel workers and caps total wait at *total_timeout*
+    seconds so one slow provider cannot block the entire refresh.
+    """
     names = list(PROVIDERS.keys())
     by_name: dict[str, ProviderUsage] = {}
 
-    with ThreadPoolExecutor(max_workers=2) as executor:
+    # Prime with cached data so the UI never shows empty "No data"
+    for name in names:
+        cached = _CACHE.get(name)
+        if cached:
+            by_name[name] = cached.usage
+
+    worker_count = min(len(names), 5)
+    with ThreadPoolExecutor(max_workers=worker_count) as executor:
         futures = {executor.submit(_fetch_single, name): name for name in names}
-        for future in as_completed(futures):
+        done, not_done = wait(futures, timeout=total_timeout)
+
+        # Cancel anything that exceeded the global timeout
+        for future in not_done:
+            name = futures[future]
+            future.cancel()
+            logger.warning("%s fetch exceeded global timeout (%.0fs)", name, total_timeout)
+            by_name[name] = _stale_or_error(
+                name, f"Fetch exceeded {total_timeout:.0f}s timeout"
+            )
+
+        for future in done:
             name = futures[future]
             try:
                 by_name[name] = future.result()

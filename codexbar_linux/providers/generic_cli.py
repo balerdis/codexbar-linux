@@ -87,7 +87,7 @@ def fetch_via_codexbar_cli(provider: str, force_cli: bool = False) -> list[Provi
             capture_output=True,
             text=True,
             check=False,
-            timeout=60,
+            timeout=15,
             env=env,
         )
     except FileNotFoundError:
