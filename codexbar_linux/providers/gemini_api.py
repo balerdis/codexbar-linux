@@ -203,10 +203,12 @@ def fetch_gemini_api_usage() -> list[ProviderUsage]:
             )
         ]
 
-    # Log raw response for debugging since we don't know the exact format
-    logger.debug("Gemini API raw response: %s", text[:1000])
-
-    # Try to parse as JSON
+    # Parse gRPC-Web JSON array response.
+    # Real response format: ["project_id", ["BRL","100"], ["BRL","2",977774000], ["USD","2000"]]
+    # - Index 0: project_id (ignore)
+    # - Index 1: [currency, limit_amount] → project limit
+    # - Index 2: [currency, _, usage_in_nanos] → current usage
+    # - Index 3+: other limits (e.g. USD global) → ignore
     try:
         data = json.loads(text)
     except json.JSONDecodeError:
@@ -219,35 +221,55 @@ def fetch_gemini_api_usage() -> list[ProviderUsage]:
             )
         ]
 
-    # The response is likely a gRPC-Web JSON array.
-    # We try to extract any numeric values that look like usage/limit.
-    # Typical MakerSuite response for usage limits might contain:
-    #   [quota, limit, percent_used, ...]
-    # Since we don't have a real response, we log it and return what we can.
-
-    # Heuristic: look for arrays with numbers inside
-    if isinstance(data, list) and data:
-        # Log the full structure for the user to inspect
-        logger.info("Gemini API response structure: %s", json.dumps(data, default=str)[:500])
-
-        # Try to find any percentage or dollar amounts
-        # This is a placeholder — once we see real responses we can improve it
+    if not isinstance(data, list) or len(data) < 3:
         return [
             ProviderUsage(
                 provider="gemini-api",
                 source="grpc-web",
-                primary=UsageWindow(
-                    used_percent=0,
-                    reset_description="Check logs for raw response",
-                ),
-                updated_at=datetime.now(timezone.utc),
+                error="Gemini API returned unexpected response structure",
             )
         ]
+
+    # Extract limit (second element)
+    limit_item = data[1]
+    limit_currency = limit_item[0] if len(limit_item) > 0 else ""
+    limit_amount = float(limit_item[1]) if len(limit_item) > 1 and limit_item[1] else 0.0
+
+    # Extract usage (third element)
+    usage_item = data[2]
+    usage_currency = usage_item[0] if len(usage_item) > 0 else ""
+    # Response format: [currency, whole_or_indicator, fraction_in_nanos]
+    # The actual value is fraction_in_nanos / 1_000_000_000
+    usage_amount = 0.0
+    if len(usage_item) >= 3 and isinstance(usage_item[2], (int, float)):
+        usage_amount = float(usage_item[2]) / 1_000_000_000.0
+    elif len(usage_item) >= 2:
+        try:
+            usage_amount = float(usage_item[1])
+        except (ValueError, TypeError):
+            usage_amount = 0.0
+
+    used_percent = 0
+    if limit_amount > 0:
+        used_percent = min(100, int((usage_amount / limit_amount) * 100))
+
+    logger.info(
+        "Gemini API: %s %.2f / %.2f (%d%%)",
+        usage_currency,
+        usage_amount,
+        limit_amount,
+        used_percent,
+    )
 
     return [
         ProviderUsage(
             provider="gemini-api",
             source="grpc-web",
-            error="Gemini API returned unexpected response structure",
+            primary=UsageWindow(
+                used_percent=used_percent,
+                reset_description=f"${usage_amount:.2f} / ${limit_amount:.0f} {usage_currency}",
+            ),
+            balance_usd=usage_amount,
+            updated_at=datetime.now(timezone.utc),
         )
     ]
