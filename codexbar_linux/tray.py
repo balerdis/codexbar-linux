@@ -72,6 +72,27 @@ def _worst_usage_pct(usage: ProviderUsage) -> int:
     return max((window.used_percent for window in windows if window), default=0)
 
 
+def _minimax_window(usage: ProviderUsage) -> tuple[str, int, int]:
+    """Return (best_window_name, best_pct, worst_pct) using minimax logic.
+
+    worst_pct = max across all windows (the bottleneck).
+    best_window_name = the window within this provider with the lowest pct.
+    """
+    candidates: list[tuple[str, int]] = []
+    for name, window in (
+        ("Session", usage.primary),
+        ("Weekly", usage.secondary),
+        ("Tertiary", usage.tertiary),
+    ):
+        if window:
+            candidates.append((name, window.used_percent))
+    if not candidates:
+        return ("", 0, 0)
+    worst = max(candidates, key=lambda item: item[1])
+    best = min(candidates, key=lambda item: item[1])
+    return (best[0], best[1], worst[1])
+
+
 def _human_age(delta) -> str:
     secs = int(delta.total_seconds())
     if secs < 60:
@@ -179,6 +200,43 @@ class TrayApp:
 
     # ── Header (plain text) ──
 
+    def _recommendation(
+        self,
+        usages: list[ProviderUsage],
+        opencode: Optional[OpenCodeStats],
+    ) -> tuple[str, str, int]:
+        """Return (provider_name, window_name, used_percent) for the best provider to use.
+
+        Uses minimax: the provider whose bottleneck (worst window) is lowest wins.
+        """
+        best_name = ""
+        best_window = ""
+        best_pct = 0
+        best_worst = 101
+        for u in usages:
+            window_name, pct, worst = _minimax_window(u)
+            if pct > 0 and worst < best_worst:
+                best_worst = worst
+                best_pct = pct
+                best_name = self._DISPLAY_NAMES.get(u.provider, u.provider.capitalize())
+                best_window = window_name
+        if opencode and opencode.limits:
+            opencode_worst = max(
+                (limit.used_percent for limit in opencode.limits if limit.used_percent is not None),
+                default=0,
+            )
+            opencode_best = min(
+                (limit for limit in opencode.limits if limit.used_percent is not None and limit.used_percent > 0),
+                key=lambda lim: lim.used_percent,
+                default=None,
+            )
+            if opencode_best and opencode_worst < best_worst:
+                best_worst = opencode_worst
+                best_pct = opencode_best.used_percent
+                best_name = "OpenCode"
+                best_window = opencode_best.name
+        return best_name, best_window, best_pct
+
     def _build_header_label(
         self,
         usages: list[ProviderUsage],
@@ -187,21 +245,9 @@ class TrayApp:
     ) -> str:
         parts: list[str] = []
 
-        worst_name = ""
-        worst_pct = 0
-        for u in usages:
-            pct = _worst_usage_pct(u)
-            if pct > worst_pct:
-                worst_pct = pct
-                worst_name = self._DISPLAY_NAMES.get(u.provider, u.provider.capitalize())
-        if opencode:
-            for limit in opencode.limits:
-                if limit.used_percent is not None and limit.used_percent > worst_pct:
-                    worst_pct = limit.used_percent
-                    worst_name = "OpenCode"
-
-        if worst_name:
-            parts.append(f"{worst_name} {worst_pct}%")
+        best_name, best_window, best_pct = self._recommendation(usages, opencode)
+        if best_name:
+            parts.append(f"Use {best_name} {best_window} ({best_pct}%)")
 
         if next_reset:
             parts.append(f"Next: {next_reset}")
@@ -405,14 +451,10 @@ class TrayApp:
         return self.icon_paths.get(_status_icon_name(worst_pct), "")
 
     def _tray_label(self, usages: list[ProviderUsage], opencode: Optional[OpenCodeStats]) -> str:
-        worst = 0
-        for u in usages:
-            worst = max(worst, _worst_usage_pct(u))
-        if opencode:
-            for limit in opencode.limits:
-                if limit.used_percent is not None:
-                    worst = max(worst, limit.used_percent)
-        return f"{worst}%" if worst > 0 else ""
+        best_name, _, best_pct = self._recommendation(usages, opencode)
+        if best_name:
+            return f"{best_name} {best_pct}%"
+        return ""
 
     # ═══════════════════════════════════════════════════════════════
     #  Countdown timer

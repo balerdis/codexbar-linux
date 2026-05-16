@@ -224,8 +224,11 @@ class CodexBarLinuxApp:
     def _next_reset(self, usages: list[ProviderUsage], opencode: Optional[OpenCodeStats]) -> str:
         candidates: list[tuple[datetime, str]] = []
         for usage in usages:
+            # Skip providers that are fully blocked (any window at 100%)
+            if any(window and window.used_percent >= 100 for window in (usage.primary, usage.secondary, usage.tertiary)):
+                continue
             for name, window in (("Session", usage.primary), ("Weekly", usage.secondary), ("Tertiary", usage.tertiary)):
-                if window and window.resets_at:
+                if window and window.resets_at and window.used_percent < 100:
                     label = f"{usage.provider.capitalize()} {name}"
                     desc = window.reset_description or window.resets_at.astimezone().strftime("%H:%M")
                     candidates.append((window.resets_at, f"{label} | {desc}"))
@@ -233,9 +236,11 @@ class CodexBarLinuxApp:
             candidates.sort(key=lambda item: item[0])
             return candidates[0][1]
         if opencode:
-            for limit in opencode.limits:
-                if limit.reset_description:
-                    return f"OpenCode Go {limit.name} | {limit.reset_description}"
+            # Only consider OpenCode if it isn't fully blocked
+            if not any(limit.used_percent is not None and limit.used_percent >= 100 for limit in opencode.limits):
+                for limit in opencode.limits:
+                    if limit.reset_description:
+                        return f"OpenCode Go {limit.name} | {limit.reset_description}"
         return ""
 
     @staticmethod
