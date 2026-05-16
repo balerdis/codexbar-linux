@@ -6,6 +6,7 @@ SolidJS-hydrated state that contains balance, monthlyUsage and monthlyLimit.
 """
 
 import json
+import logging
 import os
 import re
 import urllib.error
@@ -16,6 +17,8 @@ from typing import Optional
 
 from ..core.models import ProviderUsage, UsageWindow
 from ..core.resilience import RetryConfig, retry
+
+logger = logging.getLogger("codexbar-linux")
 
 ZEN_BILLING_URL = "https://opencode.ai/workspace/{workspace_id}/billing"
 DEFAULT_WORKSPACE_ID = "wrk_01KEAF6115M0KXGH91W0881STM"
@@ -136,6 +139,7 @@ def fetch_zen_usage() -> list[ProviderUsage]:
     """Fetch Zen balance & usage from the OpenCode billing dashboard."""
     cookie = _load_dashboard_cookie()
     if not cookie:
+        logger.warning("Zen: no auth cookie found (OPENCODE_AUTH_COOKIE)")
         return [
             ProviderUsage(
                 provider="zen",
@@ -147,6 +151,7 @@ def fetch_zen_usage() -> list[ProviderUsage]:
     workspace_id = _workspace_id()
     url = ZEN_BILLING_URL.format(workspace_id=workspace_id)
     cookie_header = cookie if "=" in cookie else f"auth={cookie}"
+    logger.debug("Zen: fetching %s", url)
 
     req = urllib.request.Request(
         url,
@@ -162,6 +167,7 @@ def fetch_zen_usage() -> list[ProviderUsage]:
             html = response.read().decode("utf-8", "replace")
     except urllib.error.HTTPError as exc:
         body = exc.read().decode("utf-8", "replace")[:300]
+        logger.warning("Zen: HTTP %s – %s", exc.code, body)
         return [
             ProviderUsage(
                 provider="zen",
@@ -170,6 +176,7 @@ def fetch_zen_usage() -> list[ProviderUsage]:
             )
         ]
     except urllib.error.URLError as exc:
+        logger.warning("Zen: network error – %s", exc.reason)
         return [
             ProviderUsage(
                 provider="zen",
@@ -177,9 +184,28 @@ def fetch_zen_usage() -> list[ProviderUsage]:
                 error=f"Zen billing network error: {exc.reason}",
             )
         ]
+    except (TimeoutError, OSError) as exc:
+        logger.warning("Zen: timeout/OS error – %s", exc)
+        return [
+            ProviderUsage(
+                provider="zen",
+                source="scraper",
+                error=f"Zen billing timeout/OS error: {exc}",
+            )
+        ]
+    except Exception as exc:
+        logger.exception("Zen: unexpected error during fetch")
+        return [
+            ProviderUsage(
+                provider="zen",
+                source="scraper",
+                error=f"Zen billing unexpected error: {exc}",
+            )
+        ]
 
     lower_html = html.lower()
     if "sign in" in lower_html or "login" in lower_html or "entrar" in lower_html:
+        logger.warning("Zen: login page detected (cookie expired/invalid)")
         return [
             ProviderUsage(
                 provider="zen",
@@ -190,6 +216,9 @@ def fetch_zen_usage() -> list[ProviderUsage]:
 
     billing = _extract_billing_dict(html)
     if not billing:
+        # Save a snippet of the HTML for debugging
+        snippet = html[:500].replace("\n", " ")
+        logger.warning("Zen: could not parse billing data. HTML snippet: %s...", snippet)
         return [
             ProviderUsage(
                 provider="zen",
@@ -198,11 +227,14 @@ def fetch_zen_usage() -> list[ProviderUsage]:
             )
         ]
 
+    logger.debug("Zen: parsed billing %s", billing)
+
     balance_raw = billing.get("balance")
     monthly_usage_raw = billing.get("monthlyUsage")
     monthly_limit = billing.get("monthlyLimit")
 
     if balance_raw is None or monthly_usage_raw is None or monthly_limit is None:
+        logger.warning("Zen: incomplete billing data – %s", billing)
         return [
             ProviderUsage(
                 provider="zen",
@@ -218,6 +250,14 @@ def fetch_zen_usage() -> list[ProviderUsage]:
     used_percent = 0
     if monthly_limit_f > 0:
         used_percent = min(100, int((monthly_usage_usd / monthly_limit_f) * 100))
+
+    logger.info(
+        "Zen: balance=$%.2f usage=$%.2f/%s limit=%.0f%%",
+        balance_usd,
+        monthly_usage_usd,
+        monthly_limit_f,
+        used_percent,
+    )
 
     return [
         ProviderUsage(
