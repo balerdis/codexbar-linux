@@ -1,7 +1,7 @@
 """High-level usage fetcher with circuit breaker and last-known-good cache."""
 
 import logging
-from concurrent.futures import ThreadPoolExecutor, as_completed, wait
+from concurrent.futures import ThreadPoolExecutor, wait
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Optional
@@ -36,6 +36,7 @@ def _fetch_single(name: str) -> ProviderUsage:
     """Fetch one provider with circuit breaker and caching."""
     circuit = _CIRCUITS[name]
     fetcher = PROVIDERS[name]
+    start = datetime.now().timestamp()
 
     try:
         # If circuit is open, this raises immediately
@@ -44,11 +45,13 @@ def _fetch_single(name: str) -> ProviderUsage:
         logger.warning("%s", exc)
         return _stale_or_error(name, f"Circuit open: {exc}")
     except RuntimeError as exc:
-        logger.error("%s provider runtime error: %s", name, exc)
+        elapsed = datetime.now().timestamp() - start
+        logger.error("%s provider runtime error after %.1fs: %s", name, elapsed, exc)
         circuit.record_failure()
         return _stale_or_error(name, str(exc))
     except Exception as exc:
-        logger.exception("%s provider unexpected error", name)
+        elapsed = datetime.now().timestamp() - start
+        logger.exception("%s provider unexpected error after %.1fs", name, elapsed)
         circuit.record_failure()
         return _stale_or_error(name, str(exc))
 
@@ -62,6 +65,8 @@ def _fetch_single(name: str) -> ProviderUsage:
         return _stale_or_error(name, usage.error)
 
     # Success — update cache and reset breaker
+    elapsed = datetime.now().timestamp() - start
+    logger.debug("%s provider fetched successfully in %.1fs", name, elapsed)
     circuit.record_success()
     _CACHE[name] = CachedUsage(usage=usage, fetched_at=datetime.now(timezone.utc))
     return usage
@@ -88,7 +93,7 @@ def _stale_or_error(name: str, error_msg: str) -> ProviderUsage:
     return ProviderUsage(provider=name, source="", error=error_msg)
 
 
-def fetch_all(total_timeout: float = 30.0) -> list[ProviderUsage]:
+def fetch_all(total_timeout: float = 45.0) -> list[ProviderUsage]:
     """Fetch usage for all providers with concurrency and resilience.
 
     Uses up to 5 parallel workers and caps total wait at *total_timeout*
@@ -104,7 +109,8 @@ def fetch_all(total_timeout: float = 30.0) -> list[ProviderUsage]:
             by_name[name] = cached.usage
 
     worker_count = min(len(names), 5)
-    with ThreadPoolExecutor(max_workers=worker_count) as executor:
+    executor = ThreadPoolExecutor(max_workers=worker_count)
+    try:
         futures = {executor.submit(_fetch_single, name): name for name in names}
         done, not_done = wait(futures, timeout=total_timeout)
 
@@ -124,8 +130,17 @@ def fetch_all(total_timeout: float = 30.0) -> list[ProviderUsage]:
             except Exception as exc:
                 logger.exception("%s fetch failed fatally", name)
                 by_name[name] = _stale_or_error(name, str(exc))
+    finally:
+        executor.shutdown(wait=False, cancel_futures=True)
 
     return [by_name[name] for name in names]
+
+
+def fetch_provider(name: str) -> ProviderUsage:
+    """Fetch a single provider with the same circuit breaker/cache path as fetch_all."""
+    if name not in PROVIDERS:
+        return ProviderUsage(provider=name, source="", error=f"Unknown provider: {name}")
+    return _fetch_single(name)
 
 
 def provider_status(name: str) -> dict:
