@@ -233,6 +233,8 @@ class TrayApp:
                 self._plain_row(submenu, f"Account: {usage.account_email}")
             if usage.login_method:
                 self._plain_row(submenu, f"Plan: {usage.login_method}")
+            if usage.balance_usd is not None:
+                self._plain_row(submenu, f"Balance: ${usage.balance_usd:.2f}")
             if usage.credits_remaining is not None:
                 self._plain_row(submenu, f"Credits: {usage.credits_remaining}")
 

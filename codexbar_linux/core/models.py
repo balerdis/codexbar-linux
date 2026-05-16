@@ -24,5 +24,6 @@ class ProviderUsage:
     secondary: Optional[UsageWindow] = None
     tertiary: Optional[UsageWindow] = None
     credits_remaining: Optional[int] = None
+    balance_usd: Optional[float] = None
     updated_at: Optional[datetime] = None
     error: Optional[str] = None

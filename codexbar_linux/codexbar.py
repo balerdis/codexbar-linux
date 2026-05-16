@@ -80,6 +80,7 @@ def _stale_or_error(name: str, error_msg: str) -> ProviderUsage:
             secondary=cached.usage.secondary,
             tertiary=cached.usage.tertiary,
             credits_remaining=cached.usage.credits_remaining,
+            balance_usd=cached.usage.balance_usd,
             updated_at=cached.fetched_at,
             error=f"{error_msg} (showing stale data)",
         )
