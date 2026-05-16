@@ -178,7 +178,11 @@ class CodexBarLinuxApp:
             stored[key] = {"used_percent": pct, "reset_description": reset}
 
         if opencode and opencode.cookie_expired:
-            self._notify("OpenCode Go cookie expired", "Update ~/.local/share/codexbar-linux/opencode_auth_cookie")
+            self._notify(
+                "OpenCode Go cookie expired",
+                "Update ~/.local/share/codexbar-linux/opencode_auth_cookie",
+                sound="dialog-warning"
+            )
 
     def _maybe_notify_transition(self, label: str, previous: int, current: int, reset: str) -> None:
         thresholds = [
@@ -191,13 +195,22 @@ class CodexBarLinuxApp:
                 self._notify(
                     title=f"{label} {name}",
                     body=f"Usage reached {current}%. {reset or 'Reset time unavailable'}.",
+                    sound="message"
                 )
 
         if previous >= self.config.threshold_critical and current < self.config.recovery_below_percent:
-            self._notify(f"{label} available again", f"Usage dropped to {current}%.")
+            self._notify(
+                f"{label} available again",
+                f"Usage dropped to {current}%.",
+                sound="message"
+            )
 
         if previous - current >= self.config.reset_drop_percent and current <= 10:
-            self._notify(f"{label} reset", f"Usage reset from {previous}% to {current}%.")
+            self._notify(
+                f"{label} reset",
+                f"Usage reset from {previous}% to {current}%.",
+                sound="complete"
+            )
 
     def _window_percentages(
         self,
@@ -244,12 +257,20 @@ class CodexBarLinuxApp:
         return ""
 
     @staticmethod
-    def _notify(title: str, body: str) -> None:
+    def _notify(title: str, body: str, sound: Optional[str] = None) -> None:
         try:
             notification = Notify.Notification.new(title, body, "dialog-warning")
             notification.show()
+            if sound:
+                # Volume 33% is roughly -10dB in canberra-gtk-play
+                import subprocess
+                subprocess.Popen(
+                    ["canberra-gtk-play", "-i", sound, "-V", "-10.0"],
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                )
         except Exception:
-            logger.exception("Failed to show notification")
+            logger.exception("Failed to show notification or play sound")
 
     def run(self) -> None:
         self._running = True
