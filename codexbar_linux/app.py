@@ -13,7 +13,7 @@ gi.require_version("Gtk", "3.0")
 gi.require_version("Notify", "0.7")
 from gi.repository import GLib, Notify
 
-from .codexbar import fetch_all
+from .codexbar import fetch_all, fetch_provider
 from .config import AppConfig, load_config
 from .core.logging import install_thread_exception_hook, setup_logging
 from .core.models import ProviderUsage
@@ -41,6 +41,8 @@ class CodexBarLinuxApp:
         self.tray = TrayApp(
             icon_paths=icon_paths,
             on_refresh=self.refresh_async,
+            on_refresh_provider=self.refresh_provider_async,
+            on_refresh_opencode=self.refresh_opencode_async,
             on_quit=self.quit,
             open_urls=self.config.open_urls,
         )
@@ -70,6 +72,12 @@ class CodexBarLinuxApp:
 
     def refresh_async(self) -> None:
         threading.Thread(target=self.refresh, daemon=True).start()
+
+    def refresh_provider_async(self, provider: str) -> None:
+        threading.Thread(target=self.refresh_provider, args=(provider,), daemon=True).start()
+
+    def refresh_opencode_async(self) -> None:
+        threading.Thread(target=self.refresh_opencode, daemon=True).start()
 
     def refresh(self) -> None:
         if not self._refresh_lock.acquire(blocking=False):
@@ -106,6 +114,50 @@ class CodexBarLinuxApp:
         GLib.idle_add(self._update_ui, usages, opencode, next_reset)
         self._check_notifications(usages, opencode)
         save_state(self._state)
+
+    def refresh_provider(self, provider: str) -> None:
+        if not self._refresh_lock.acquire(blocking=False):
+            logger.info("Refresh already in progress; skipping %s provider refresh", provider)
+            return
+
+        logger.info("Refreshing %s provider...", provider)
+        try:
+            usage = fetch_provider(provider)
+            self._replace_usage(usage)
+            data = snapshot(self._usages, self._opencode)
+            append_history(data)
+            next_reset = self._next_reset(self._usages, self._opencode)
+            GLib.idle_add(self._update_ui, self._usages, self._opencode, next_reset)
+            self._check_notifications(self._usages, self._opencode)
+            save_state(self._state)
+        finally:
+            self._refresh_lock.release()
+
+    def _replace_usage(self, usage: ProviderUsage) -> None:
+        for index, current in enumerate(self._usages):
+            if current.provider == usage.provider:
+                self._usages[index] = usage
+                return
+        self._usages.append(usage)
+
+    def refresh_opencode(self) -> None:
+        if not self._refresh_lock.acquire(blocking=False):
+            logger.info("Refresh already in progress; skipping OpenCode refresh")
+            return
+
+        logger.info("Refreshing OpenCode provider...")
+        try:
+            self._opencode = fetch_opencode_stats(days=7)
+            if self._opencode.error:
+                logger.warning("OpenCode stats error: %s", self._opencode.error)
+            data = snapshot(self._usages, self._opencode)
+            append_history(data)
+            next_reset = self._next_reset(self._usages, self._opencode)
+            GLib.idle_add(self._update_ui, self._usages, self._opencode, next_reset)
+            self._check_notifications(self._usages, self._opencode)
+            save_state(self._state)
+        finally:
+            self._refresh_lock.release()
 
     def _update_ui(
         self,

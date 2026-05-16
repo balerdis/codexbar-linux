@@ -67,6 +67,11 @@ def _time_left(target: Optional[datetime]) -> str:
     return f"{hrs // 24}d {hrs % 24}h"
 
 
+def _worst_usage_pct(usage: ProviderUsage) -> int:
+    windows = (usage.primary, usage.secondary, usage.tertiary)
+    return max((window.used_percent for window in windows if window), default=0)
+
+
 def _human_age(delta) -> str:
     secs = int(delta.total_seconds())
     if secs < 60:
@@ -87,11 +92,15 @@ class TrayApp:
         self,
         icon_paths: dict[str, str],
         on_refresh: Callable[[], None],
+        on_refresh_provider: Callable[[str], None],
+        on_refresh_opencode: Callable[[], None],
         on_quit: Callable[[], None],
         open_urls: dict[str, str] | None = None,
     ):
         self.icon_paths = icon_paths
         self.on_refresh = on_refresh
+        self.on_refresh_provider = on_refresh_provider
+        self.on_refresh_opencode = on_refresh_opencode
         self.on_quit = on_quit
         self.open_urls = open_urls or {}
         self.indicator: Optional[AppIndicator3.Indicator] = None
@@ -181,8 +190,9 @@ class TrayApp:
         worst_name = ""
         worst_pct = 0
         for u in usages:
-            if u.primary and u.primary.used_percent > worst_pct:
-                worst_pct = u.primary.used_percent
+            pct = _worst_usage_pct(u)
+            if pct > worst_pct:
+                worst_pct = pct
                 worst_name = self._DISPLAY_NAMES.get(u.provider, u.provider.capitalize())
         if opencode:
             for limit in opencode.limits:
@@ -220,12 +230,13 @@ class TrayApp:
 
         if usage.error and not is_stale:
             label = f"⚠ {label}"
-        elif usage.primary:
-            pct = usage.primary.used_percent
-            bar = _block_bar(pct, width=6)
-            label = f"{bar}  {label}  {pct}%"
         else:
-            label = f"○ {label}"
+            pct = _worst_usage_pct(usage)
+            if pct > 0:
+                bar = _block_bar(pct, width=6)
+                label = f"{bar}  {label}  {pct}%"
+            else:
+                label = f"○ {label}"
 
         item = Gtk.MenuItem(label=label)
         submenu = Gtk.Menu()
@@ -260,7 +271,8 @@ class TrayApp:
                 age = datetime.now(timezone.utc) - usage.updated_at
                 self._plain_row(submenu, f"Updated {_human_age(age)}", sensitive=False)
 
-            self._append_open_item(submenu, usage.provider)
+        self._append_refresh_provider_item(submenu, usage.provider)
+        self._append_open_item(submenu, usage.provider)
 
         item.set_submenu(submenu)
         return item
@@ -274,6 +286,8 @@ class TrayApp:
             err = Gtk.MenuItem(label=stats.error)
             err.set_sensitive(False)
             submenu.append(err)
+            self._append_refresh_opencode_item(submenu)
+            self._append_open_item(submenu, "opencode-go")
             item.set_submenu(submenu)
             return item
 
@@ -304,6 +318,7 @@ class TrayApp:
         if not stats.usage_available:
             self._plain_row(submenu, "Set OPENCODE_AUTH_COOKIE for live usage")
 
+        self._append_refresh_opencode_item(submenu)
         self._append_open_item(submenu, "opencode-go")
         item.set_submenu(submenu)
         return item
@@ -335,6 +350,19 @@ class TrayApp:
         menu.append(Gtk.SeparatorMenuItem())
         item = Gtk.MenuItem(label="🌐  Open dashboard")
         item.connect("activate", lambda *_: webbrowser.open(url))
+        menu.append(item)
+
+    def _append_refresh_provider_item(self, menu: Gtk.Menu, provider: str) -> None:
+        label = self._DISPLAY_NAMES.get(provider, provider.capitalize())
+        menu.append(Gtk.SeparatorMenuItem())
+        item = Gtk.MenuItem(label=f"🔄  Refresh {label}")
+        item.connect("activate", lambda *_: self.on_refresh_provider(provider))
+        menu.append(item)
+
+    def _append_refresh_opencode_item(self, menu: Gtk.Menu) -> None:
+        menu.append(Gtk.SeparatorMenuItem())
+        item = Gtk.MenuItem(label="🔄  Refresh OpenCode Go")
+        item.connect("activate", lambda *_: self.on_refresh_opencode())
         menu.append(item)
 
     # ═══════════════════════════════════════════════════════════════
@@ -379,8 +407,7 @@ class TrayApp:
     def _tray_label(self, usages: list[ProviderUsage], opencode: Optional[OpenCodeStats]) -> str:
         worst = 0
         for u in usages:
-            if u.primary:
-                worst = max(worst, u.primary.used_percent)
+            worst = max(worst, _worst_usage_pct(u))
         if opencode:
             for limit in opencode.limits:
                 if limit.used_percent is not None:
@@ -429,8 +456,7 @@ class TrayApp:
 
         worst = 0
         for u in usages:
-            if u.primary:
-                worst = max(worst, u.primary.used_percent)
+            worst = max(worst, _worst_usage_pct(u))
         if opencode:
             for limit in opencode.limits:
                 if limit.used_percent is not None:
