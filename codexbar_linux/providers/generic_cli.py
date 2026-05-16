@@ -1,11 +1,15 @@
 """Generic provider that delegates to the official codexbar CLI."""
 
 import json
+import logging
+import shutil
 import subprocess
 from typing import Optional
 
 from ..core.models import ProviderUsage, UsageWindow
 from ..path_env import enriched_env
+
+logger = logging.getLogger("codexbar-linux")
 
 
 def _parse_window(data: dict) -> Optional[UsageWindow]:
@@ -67,6 +71,14 @@ def fetch_via_codexbar_cli(provider: str, force_cli: bool = False) -> list[Provi
     if force_cli:
         cmd += ["--source", "cli"]
 
+    # Check if codexbar CLI exists before running
+    codexbar_path = shutil.which("codexbar")
+    if not codexbar_path:
+        logger.error("codexbar CLI not found in PATH for provider %s", provider)
+        raise RuntimeError("codexbar CLI not found in PATH")
+
+    logger.debug("Running codexbar CLI for %s: %s", provider, " ".join(cmd))
+
     env = enriched_env()
 
     try:
@@ -79,15 +91,40 @@ def fetch_via_codexbar_cli(provider: str, force_cli: bool = False) -> list[Provi
             env=env,
         )
     except FileNotFoundError:
+        logger.error("codexbar CLI not found when executing for %s", provider)
         raise RuntimeError("codexbar CLI not found in PATH")
     except subprocess.TimeoutExpired:
+        logger.error("codexbar CLI timed out after 60s for provider %s", provider)
         raise RuntimeError("codexbar CLI timed out")
 
     stdout = result.stdout.strip()
+    stderr = result.stderr.strip()
+
+    logger.debug(
+        "codexbar CLI for %s returned code=%d stdout=%dB stderr=%dB",
+        provider,
+        result.returncode,
+        len(stdout),
+        len(stderr),
+    )
+
+    if result.returncode != 0:
+        logger.warning(
+            "codexbar CLI for %s exited with code %d. stderr: %s",
+            provider,
+            result.returncode,
+            stderr[:500],
+        )
+
     json_start = stdout.find("[")
     json_end = stdout.rfind("]")
     if json_start == -1 or json_end == -1 or json_end <= json_start:
-        output = stdout or result.stderr.strip()
+        output = stdout or stderr
+        logger.error(
+            "codexbar CLI for %s returned no JSON. Output: %s",
+            provider,
+            output[:300],
+        )
         return [
             ProviderUsage(
                 provider=provider,
@@ -100,6 +137,12 @@ def fetch_via_codexbar_cli(provider: str, force_cli: bool = False) -> list[Provi
     try:
         items = json.loads(raw)
     except json.JSONDecodeError as exc:
+        logger.error(
+            "codexbar CLI for %s returned invalid JSON: %s. Raw: %s",
+            provider,
+            exc,
+            raw[:300],
+        )
         return [
             ProviderUsage(
                 provider=provider,
@@ -108,4 +151,5 @@ def fetch_via_codexbar_cli(provider: str, force_cli: bool = False) -> list[Provi
             )
         ]
 
+    logger.debug("codexbar CLI for %s parsed %d items", provider, len(items))
     return [_parse_item(item) for item in items]
