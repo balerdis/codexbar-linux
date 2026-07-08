@@ -26,9 +26,9 @@ _SVG_TEMPLATE = """<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64
 </svg>"""
 
 
-def _svg_fingerprint(bg: str, fg: str, accent: str, pct: int) -> str:
+def _svg_fingerprint(bg: str, fg: str, accent: str, pct: int, badge: str) -> str:
     """Hash the SVG parameters so we can detect when regeneration is needed."""
-    payload = f"{bg}:{fg}:{accent}:{pct}:{_SVG_TEMPLATE}"
+    payload = f"{bg}:{fg}:{accent}:{pct}:{badge}:{_SVG_TEMPLATE}"
     return hashlib.sha256(payload.encode()).hexdigest()[:16]
 
 
@@ -40,6 +40,10 @@ def _dash_array(pct: int) -> str:
     circumference = 150.8
     filled = circumference * min(max(pct, 0), 100) / 100
     return f"{filled:.1f} {circumference:.1f}"
+
+
+def _clamp_pct(pct: int) -> int:
+    return max(0, min(100, int(pct)))
 
 
 def _write_svg(path: str, bg: str, fg: str, accent: str, pct: int, badge: str) -> str:
@@ -87,20 +91,45 @@ def detect_gnome_theme() -> str:
     return "light"
 
 
-def _accent_for_pct(pct: int) -> str:
-    if pct >= 90:
+def _accent_for_status(status: str) -> str:
+    if status == "critical":
         return COLOR_RED
-    if pct >= 70:
+    if status == "warning":
         return COLOR_YELLOW
+    if status == "neutral":
+        return COLOR_NEUTRAL
     return COLOR_GREEN
 
 
-def _badge_for_pct(pct: int) -> str:
-    if pct >= 90:
+def _badge_for_status(status: str) -> str:
+    if status == "critical":
         return "!"
-    if pct >= 70:
+    if status == "warning":
         return "~"
+    if status == "neutral":
+        return ""
     return "✓"
+
+
+def ensure_icon(base_dir: str, status: str, pct: int, theme: Optional[str] = None) -> str:
+    """Generate one bounded status icon with an arbitrary 0-100 progress arc."""
+    if theme is None:
+        theme = detect_gnome_theme()
+
+    pct = _clamp_pct(pct)
+    status = status if status in {"neutral", "ok", "warning", "critical"} else "neutral"
+    icons_dir = os.path.join(base_dir, "icons")
+    os.makedirs(icons_dir, exist_ok=True)
+
+    bg = BG_DARK if theme == "dark" else BG_LIGHT
+    fg = "#e2e8f0" if theme == "dark" else "#334155"
+    accent = _accent_for_status(status)
+    badge = _badge_for_status(status)
+    fingerprint = _svg_fingerprint(bg, fg, accent, pct, badge)
+    path = os.path.join(icons_dir, f"icon-{status}-{pct:03d}-{fingerprint}.svg")
+    if not os.path.exists(path):
+        _write_svg(path, bg, fg, accent, pct, badge)
+    return path
 
 
 def ensure_icons(base_dir: str, theme: Optional[str] = None) -> dict[str, str]:
@@ -111,12 +140,6 @@ def ensure_icons(base_dir: str, theme: Optional[str] = None) -> dict[str, str]:
     if theme is None:
         theme = detect_gnome_theme()
 
-    icons_dir = os.path.join(base_dir, "icons")
-    os.makedirs(icons_dir, exist_ok=True)
-
-    bg = BG_DARK if theme == "dark" else BG_LIGHT
-    fg = "#e2e8f0" if theme == "dark" else "#334155"
-
     paths = {}
     # Generate icons for specific percentage buckets + a neutral one
     for status, pct in [
@@ -125,12 +148,6 @@ def ensure_icons(base_dir: str, theme: Optional[str] = None) -> dict[str, str]:
         ("warning", 80),
         ("critical", 95),
     ]:
-        accent = _accent_for_pct(pct)
-        badge = _badge_for_pct(pct)
-        fingerprint = _svg_fingerprint(bg, fg, accent, pct)
-        path = os.path.join(icons_dir, f"icon-{status}-{fingerprint}.svg")
-        if not os.path.exists(path):
-            _write_svg(path, bg, fg, accent, pct, badge)
-        paths[status] = path
+        paths[status] = ensure_icon(base_dir, status, pct, theme=theme)
 
     return paths

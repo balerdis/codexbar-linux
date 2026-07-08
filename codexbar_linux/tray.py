@@ -21,9 +21,29 @@ from gi.repository import AyatanaAppIndicator3 as AppIndicator3
 from gi.repository import GLib, Gtk
 
 from .core.models import ProviderUsage, UsageWindow
+from .display import (
+    icon_progress_percent,
+    normalize_provider_display_percent,
+    normalize_provider_display_window,
+    visible_provider_percent,
+    visible_provider_percent_label,
+    normalize_provider_icon_progress,
+    worst_usage_percent,
+)
 from .opencode_provider import OpenCodeStats
 
 logger = logging.getLogger("codexbar-linux")
+
+_DISPLAY_WINDOW_LABELS: dict[str, str] = {
+    "session": "Session",
+    "weekly": "Weekly",
+    "tertiary": "Tertiary",
+}
+_DISPLAY_WINDOW_FIELDS: dict[str, str] = {
+    "session": "primary",
+    "weekly": "secondary",
+    "tertiary": "tertiary",
+}
 
 # ── Colour helpers (for icons / tray label; NOT for menu labels) ──
 
@@ -68,8 +88,21 @@ def _time_left(target: Optional[datetime]) -> str:
 
 
 def _worst_usage_pct(usage: ProviderUsage) -> int:
-    windows = (usage.primary, usage.secondary, usage.tertiary)
-    return max((window.used_percent for window in windows if window), default=0)
+    return worst_usage_percent(usage)
+
+
+def _normalize_display_window(window: str) -> str:
+    return normalize_provider_display_window(window)
+
+
+def _provider_display_pct(usage: ProviderUsage, display_window: str, percent_basis: str = "used") -> tuple[str, int, bool]:
+    display_window = _normalize_display_window(display_window)
+    if display_window != "worst":
+        window = getattr(usage, _DISPLAY_WINDOW_FIELDS[display_window])
+        if window:
+            return _DISPLAY_WINDOW_LABELS[display_window], visible_provider_percent(window.used_percent, percent_basis), True
+    has_window = any((usage.primary, usage.secondary, usage.tertiary))
+    return "", visible_provider_percent(_worst_usage_pct(usage), percent_basis), has_window
 
 
 def _minimax_window(usage: ProviderUsage) -> tuple[str, int, int]:
@@ -117,6 +150,10 @@ class TrayApp:
         on_refresh_opencode: Callable[[], None],
         on_quit: Callable[[], None],
         open_urls: dict[str, str] | None = None,
+        provider_display_window: str = "worst",
+        provider_display_percent: str = "used",
+        provider_icon_progress: str = "risk",
+        icon_builder: Callable[[str, int], str] | None = None,
     ):
         self.icon_paths = icon_paths
         self.on_refresh = on_refresh
@@ -124,6 +161,10 @@ class TrayApp:
         self.on_refresh_opencode = on_refresh_opencode
         self.on_quit = on_quit
         self.open_urls = open_urls or {}
+        self.provider_display_window = _normalize_display_window(provider_display_window)
+        self.provider_display_percent = normalize_provider_display_percent(provider_display_percent)
+        self.provider_icon_progress = normalize_provider_icon_progress(provider_icon_progress)
+        self.icon_builder = icon_builder
         self.indicator: Optional[AppIndicator3.Indicator] = None
         self.menu: Optional[Gtk.Menu] = None
         self._countdown_tag: int = 0
@@ -214,8 +255,9 @@ class TrayApp:
         best_pct = 0
         best_worst = 101
         for u in usages:
-            window_name, pct, worst = _minimax_window(u)
-            if pct > 0 and worst < best_worst:
+            _, _, worst = _minimax_window(u)
+            window_name, pct, has_pct = _provider_display_pct(u, self.provider_display_window, self.provider_display_percent)
+            if has_pct and worst < best_worst:
                 best_worst = worst
                 best_pct = pct
                 best_name = self._DISPLAY_NAMES.get(u.provider, u.provider.capitalize())
@@ -247,7 +289,10 @@ class TrayApp:
 
         best_name, best_window, best_pct = self._recommendation(usages, opencode)
         if best_name:
-            parts.append(f"Use {best_name} {best_window} ({best_pct}%)")
+            if best_window:
+                parts.append(f"Use {best_name} {best_window} ({best_pct}%)")
+            else:
+                parts.append(f"Use {best_name} ({best_pct}%)")
 
         if next_reset:
             parts.append(f"Next: {next_reset}")
@@ -277,8 +322,8 @@ class TrayApp:
         if usage.error and not is_stale:
             label = f"⚠ {label}"
         else:
-            pct = _worst_usage_pct(usage)
-            if pct > 0:
+            _, pct, has_pct = _provider_display_pct(usage, self.provider_display_window, self.provider_display_percent)
+            if has_pct and (pct > 0 or self.provider_display_percent == "remaining"):
                 bar = _block_bar(pct, width=6)
                 label = f"{bar}  {label}  {pct}%"
             else:
@@ -372,12 +417,13 @@ class TrayApp:
     # ── Submenu helpers ──
 
     def _window_item(self, name: str, window: UsageWindow) -> Gtk.MenuItem:
-        pct = window.used_percent
+        pct = visible_provider_percent(window.used_percent, self.provider_display_percent)
         bar = _block_bar(pct, width=10)
         reset = window.reset_description or ""
         if not reset and window.resets_at:
             reset = _time_left(window.resets_at)
-        text = f"{name}: {bar}  {pct}%"
+        pct_label = visible_provider_percent_label(window.used_percent, self.provider_display_percent)
+        text = f"{name}: {bar}  {pct_label}"
         if reset:
             text += f"  ({reset})"
         item = Gtk.MenuItem(label=text)
@@ -450,6 +496,14 @@ class TrayApp:
     def _icon_for_worst(self, worst_pct: int) -> str:
         return self.icon_paths.get(_status_icon_name(worst_pct), "")
 
+    def _icon_path(self, worst_pct: int, progress_pct: int) -> str:
+        status = _status_icon_name(worst_pct)
+        if self.icon_builder:
+            return self.icon_builder(status, progress_pct)
+        if self.provider_icon_progress == "risk":
+            return self._icon_for_worst(worst_pct)
+        return self.icon_paths.get(status, "")
+
     def _tray_label(self, usages: list[ProviderUsage], opencode: Optional[OpenCodeStats]) -> str:
         best_name, _, best_pct = self._recommendation(usages, opencode)
         if best_name:
@@ -504,7 +558,14 @@ class TrayApp:
                 if limit.used_percent is not None:
                     worst = max(worst, limit.used_percent)
 
-        icon_path = self._icon_for_worst(worst)
+        progress_pct = icon_progress_percent(
+            self.provider_icon_progress,
+            usages,
+            self.provider_display_window,
+            self.provider_display_percent,
+            worst,
+        )
+        icon_path = self._icon_path(worst, progress_pct)
         if icon_path and os.path.exists(icon_path):
             self.indicator.set_icon_full(icon_path, "CodexBar")
         self.indicator.set_status(AppIndicator3.IndicatorStatus.ACTIVE)

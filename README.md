@@ -72,8 +72,46 @@ Example:
   "threshold_info": 70,
   "threshold_warning": 85,
   "threshold_critical": 95,
+  "provider_display_window": "worst",
+  "provider_display_percent": "used",
+  "provider_icon_progress": "risk",
   "reset_drop_percent": 50,
   "recovery_below_percent": 50
+}
+```
+
+`provider_display_window` controls which provider quota window is shown in the
+top-level provider menu labels and tray label. Provider submenu rows still show
+each available window. Supported values are `worst`, `session`, `weekly`, and
+`tertiary`. Invalid values safely fall back to `worst`.
+
+`provider_display_percent` controls whether provider percentages are shown as
+`used` or `remaining` in the visible provider labels, tray label, header
+recommendation, and provider submenu window rows. Submenu rows include explicit
+suffixes such as `14% used` or `86% remaining`; their bars follow the displayed
+percentage. The default is `used` to preserve upstream behavior. Invalid values
+safely fall back to `used`. Alert thresholds, notification logic, and icon risk
+remain based on used percentage.
+
+`provider_icon_progress` controls the tray icon circular progress ring. Supported
+values are `risk`, `used`, `remaining`, and `display`. The default is `risk` to
+preserve the original risk/status semantics: icon color follows the worst raw
+used percentage, and the ring uses that same raw risk percentage. `used` and
+`remaining` use the selected provider window's raw used or remaining percentage,
+falling back to the worst used percentage when no selected provider window is
+available. `display` makes the ring match the visible provider percentage after
+`provider_display_window` and `provider_display_percent` are applied. Invalid
+values safely fall back to `risk`. Icon color, alerts, and notification
+thresholds remain based on raw used percentage.
+
+To show weekly provider remaining percentage in the visible UI, matching the
+Codex dashboard style:
+
+```json
+{
+  "provider_display_window": "weekly",
+  "provider_display_percent": "remaining",
+  "provider_icon_progress": "display"
 }
 ```
 

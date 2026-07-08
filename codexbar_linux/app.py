@@ -17,7 +17,7 @@ from .codexbar import fetch_all, fetch_provider
 from .config import AppConfig, load_config
 from .core.logging import install_thread_exception_hook, setup_logging
 from .core.models import ProviderUsage
-from .icons import detect_gnome_theme, ensure_icons
+from .icons import detect_gnome_theme, ensure_icon, ensure_icons
 from .opencode_provider import OpenCodeStats, fetch_opencode_stats
 from .state import append_history, load_state, save_state, snapshot
 from .tray import TrayApp
@@ -45,6 +45,10 @@ class CodexBarLinuxApp:
             on_refresh_opencode=self.refresh_opencode_async,
             on_quit=self.quit,
             open_urls=self.config.open_urls,
+            provider_display_window=self.config.provider_display_window,
+            provider_display_percent=self.config.provider_display_percent,
+            provider_icon_progress=self.config.provider_icon_progress,
+            icon_builder=lambda status, pct: ensure_icon(install_dir, status, pct, theme=theme),
         )
         self._usages: list[ProviderUsage] = []
         self._opencode: Optional[OpenCodeStats] = None
