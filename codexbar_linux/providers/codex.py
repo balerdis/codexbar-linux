@@ -37,6 +37,34 @@ def _load_auth_token() -> Optional[str]:
     return None
 
 
+def _format_http_error(status_code: int, body: str) -> str:
+    """Return a concise, user-actionable wham/usage HTTP error."""
+    message = ""
+    code = ""
+    try:
+        payload = json.loads(body)
+    except json.JSONDecodeError:
+        payload = None
+
+    if isinstance(payload, dict):
+        error = payload.get("error")
+        if isinstance(error, dict):
+            raw_message = error.get("message")
+            raw_code = error.get("code")
+            if isinstance(raw_message, str):
+                message = raw_message.strip()
+            if isinstance(raw_code, str):
+                code = raw_code.strip()
+
+    if status_code == 401 and code == "token_expired":
+        return "Codex auth expired. Run `codex login` to sign in again, then refresh Codex."
+
+    detail = message or body[:300]
+    if code:
+        detail = f"{detail} ({code})"
+    return f"wham/usage HTTP {status_code}: {detail}"
+
+
 def _parse_window(win_data: dict) -> Optional[UsageWindow]:
     """Parse a window dict from the wham/usage API."""
     if not win_data:
@@ -106,12 +134,12 @@ def fetch_codex_usage() -> list[ProviderUsage]:
         with urllib.request.urlopen(req, timeout=15) as resp:
             data = json.loads(resp.read().decode("utf-8"))
     except urllib.error.HTTPError as exc:
-        body = exc.read().decode("utf-8", errors="replace")[:300]
+        body = exc.read().decode("utf-8", errors="replace")
         return [
             ProviderUsage(
                 provider="codex",
                 source="oauth",
-                error=f"wham/usage HTTP {exc.code}: {body}",
+                error=_format_http_error(exc.code, body),
             )
         ]
     except urllib.error.URLError as exc:
