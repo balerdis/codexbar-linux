@@ -13,6 +13,8 @@ gi.require_version("Gtk", "3.0")
 gi.require_version("Notify", "0.7")
 from gi.repository import GLib, Notify
 
+from .celebration import should_celebrate_reset
+from .confetti import show_confetti
 from .codexbar import fetch_all, fetch_provider
 from .config import AppConfig, load_config
 from .core.logging import install_thread_exception_hook, setup_logging
@@ -20,6 +22,7 @@ from .core.models import ProviderUsage
 from .icons import detect_gnome_theme, ensure_icon, ensure_icons
 from .opencode_provider import OpenCodeStats, fetch_opencode_stats
 from .state import append_history, load_state, save_state, snapshot
+from .sound import play_celebration_sound
 from .tray import TrayApp
 
 logger = logging.getLogger("codexbar-linux")
@@ -178,7 +181,7 @@ class CodexBarLinuxApp:
         for key, label, pct, reset in windows:
             prev = stored.get(key, {}).get("used_percent")
             if isinstance(prev, int):
-                self._maybe_notify_transition(label, prev, pct, reset)
+                self._maybe_notify_transition(key, label, prev, pct, reset)
             stored[key] = {"used_percent": pct, "reset_description": reset}
 
         if opencode and opencode.cookie_expired:
@@ -188,7 +191,7 @@ class CodexBarLinuxApp:
                 sound="dialog-warning"
             )
 
-    def _maybe_notify_transition(self, label: str, previous: int, current: int, reset: str) -> None:
+    def _maybe_notify_transition(self, key: str, label: str, previous: int, current: int, reset: str) -> None:
         thresholds = [
             (self.config.threshold_info, "Info"),
             (self.config.threshold_warning, "Warning"),
@@ -209,12 +212,27 @@ class CodexBarLinuxApp:
                 sound="message"
             )
 
+        celebrating = should_celebrate_reset(
+            key,
+            previous,
+            current,
+            self.config.reset_drop_percent,
+            self.config.celebration_enabled,
+        )
         if previous - current >= self.config.reset_drop_percent and current <= 10:
             self._notify(
                 f"{label} reset",
                 f"Usage reset from {previous}% to {current}%.",
-                sound="complete"
+                sound=None if celebrating else "complete",
             )
+        if celebrating:
+            GLib.idle_add(show_confetti, self.config.celebration_duration_ms)
+            if self.config.celebration_sound_enabled:
+                play_celebration_sound(
+                    self.config.celebration_sound_file,
+                    self.config.celebration_sound_player,
+                    self.config.celebration_sound_event,
+                )
 
     def _window_percentages(
         self,

@@ -13,9 +13,20 @@ from .display import (
     PROVIDER_DISPLAY_WINDOWS,
     PROVIDER_ICON_PROGRESS_MODES,
 )
+from .sound import (
+    DEFAULT_CELEBRATION_SOUND_EVENT,
+    DEFAULT_CELEBRATION_SOUND_FILE,
+    DEFAULT_CELEBRATION_SOUND_PLAYER,
+    is_valid_sound_event,
+    is_valid_sound_file,
+    is_valid_sound_player,
+)
 
 
 CONFIG_PATH = Path.home() / ".config/codexbar-linux/config.json"
+MIN_CELEBRATION_DURATION_MS = 1000
+MAX_CELEBRATION_DURATION_MS = 8000
+DEFAULT_CELEBRATION_DURATION_MS = 3000
 
 
 @dataclass
@@ -29,6 +40,12 @@ class AppConfig:
     provider_display_window: str = DEFAULT_PROVIDER_DISPLAY_WINDOW
     provider_display_percent: str = DEFAULT_PROVIDER_DISPLAY_PERCENT
     provider_icon_progress: str = DEFAULT_PROVIDER_ICON_PROGRESS
+    celebration_enabled: bool = False
+    celebration_duration_ms: int = DEFAULT_CELEBRATION_DURATION_MS
+    celebration_sound_enabled: bool = False
+    celebration_sound_file: str = DEFAULT_CELEBRATION_SOUND_FILE
+    celebration_sound_player: str = DEFAULT_CELEBRATION_SOUND_PLAYER
+    celebration_sound_event: str = DEFAULT_CELEBRATION_SOUND_EVENT
     open_urls: dict[str, str] = field(default_factory=lambda: {
         "codex": "https://chatgpt.com/codex/settings/usage",
         "claude": "https://claude.ai/settings/usage",
@@ -64,6 +81,33 @@ def load_config() -> AppConfig:
             setattr(cfg, key, value)
     if isinstance(data.get("open_urls"), dict):
         cfg.open_urls.update({k: v for k, v in data["open_urls"].items() if isinstance(k, str) and isinstance(v, str)})
+
+    celebration_enabled = data.get("celebration_enabled")
+    if isinstance(celebration_enabled, bool):
+        cfg.celebration_enabled = celebration_enabled
+
+    celebration_duration_ms = data.get("celebration_duration_ms")
+    if isinstance(celebration_duration_ms, int) and not isinstance(celebration_duration_ms, bool):
+        cfg.celebration_duration_ms = max(
+            MIN_CELEBRATION_DURATION_MS,
+            min(MAX_CELEBRATION_DURATION_MS, celebration_duration_ms),
+        )
+
+    celebration_sound_enabled = data.get("celebration_sound_enabled")
+    if isinstance(celebration_sound_enabled, bool):
+        cfg.celebration_sound_enabled = celebration_sound_enabled
+
+    celebration_sound_file = data.get("celebration_sound_file")
+    if is_valid_sound_file(celebration_sound_file):
+        cfg.celebration_sound_file = celebration_sound_file
+
+    celebration_sound_player = data.get("celebration_sound_player")
+    if is_valid_sound_player(celebration_sound_player):
+        cfg.celebration_sound_player = celebration_sound_player
+
+    celebration_sound_event = data.get("celebration_sound_event")
+    if is_valid_sound_event(celebration_sound_event):
+        cfg.celebration_sound_event = celebration_sound_event
 
     provider_display_window = data.get("provider_display_window")
     if isinstance(provider_display_window, str):

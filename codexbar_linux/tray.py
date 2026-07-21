@@ -20,6 +20,7 @@ gi.require_version("AyatanaAppIndicator3", "0.1")
 from gi.repository import AyatanaAppIndicator3 as AppIndicator3
 from gi.repository import GLib, Gtk
 
+from . import __version__
 from .core.models import ProviderUsage, UsageWindow
 from .display import (
     icon_progress_percent,
@@ -482,7 +483,7 @@ class TrayApp:
     def _show_about(self) -> None:
         dialog = Gtk.AboutDialog()
         dialog.set_program_name("CodexBar Linux")
-        dialog.set_version("0.2.0")
+        dialog.set_version(__version__)
         dialog.set_comments("AI coding provider usage monitor for Linux")
         dialog.set_website("https://github.com/caiolombello/codexbar-linux")
         dialog.set_website_label("GitHub")

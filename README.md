@@ -17,6 +17,8 @@ GTK/AppIndicator tray icon.
 - Python 3.10+
 - GTK 3 / Ayatana AppIndicator
 - `codexbar` CLI installed and working
+- Optional celebration audio: PulseAudio `paplay` for a configured sound file.
+  Confetti does not require audio.
 
 ## Install
 
@@ -36,6 +38,19 @@ One-shot JSON output for Waybar/scripts:
 ```bash
 codexbar-linux --json
 ```
+
+## Celebration confetti (v1.1.0)
+
+v1.1.0 adds an opt-in full-screen confetti celebration when a Codex quota
+window resets. Preview it without fetching provider data:
+
+```bash
+codexbar-linux --test-confetti
+```
+
+The demo is visual-only by default. It plays audio only when celebration sound
+is enabled and its configured file exists. Use
+`codexbar-linux --test-confetti --no-confetti-sound` to force a silent preview.
 
 ## OpenCode Go Usage
 
@@ -76,7 +91,13 @@ Example:
   "provider_display_percent": "used",
   "provider_icon_progress": "risk",
   "reset_drop_percent": 50,
-  "recovery_below_percent": 50
+  "recovery_below_percent": 50,
+  "celebration_enabled": false,
+  "celebration_duration_ms": 3000,
+  "celebration_sound_enabled": false,
+  "celebration_sound_file": "",
+  "celebration_sound_player": "paplay",
+  "celebration_sound_event": ""
 }
 ```
 
@@ -103,6 +124,44 @@ available. `display` makes the ring match the visible provider percentage after
 `provider_display_window` and `provider_display_percent` are applied. Invalid
 values safely fall back to `risk`. Icon color, alerts, and notification
 thresholds remain based on raw used percentage.
+
+`celebration_enabled` shows a transparent full-screen confetti overlay when a
+Codex quota window resets. It defaults to `false`. A reset is the existing
+large used-percentage drop (`reset_drop_percent`) to 10% used or less, which
+means quota has returned to roughly 90–100% remaining. The first observed
+value never triggers it. `celebration_duration_ms` defaults to `3000` and is
+clamped to 1000–8000 milliseconds; invalid values use the default.
+
+Celebration configuration keys:
+
+| Key | Default | Purpose |
+| --- | --- | --- |
+| `celebration_enabled` | `false` | Enables reset-triggered confetti. |
+| `celebration_duration_ms` | `3000` | Overlay duration, clamped to 1000–8000 ms. |
+| `celebration_sound_enabled` | `false` | Enables configured audio for celebrations and the demo. |
+| `celebration_sound_file` | `""` | Optional sound file; no file playback until configured. |
+| `celebration_sound_player` | `paplay` | Executable used to play the sound file. |
+| `celebration_sound_event` | `""` | Optional legacy `canberra-gtk-play` fallback event. |
+
+Confetti works without sound. To enable a file sound, set
+`celebration_sound_enabled` to `true` and `celebration_sound_file` to an
+absolute path or a path relative to `~/.local/share/codexbar-linux` (the install
+directory). The sound is user-local configuration; CodexBar does not bundle a
+celebration sound.
+
+For example, if your system provides a suitable file:
+
+```json
+{
+  "celebration_sound_enabled": true,
+  "celebration_sound_file": "/usr/share/sounds/freedesktop/stereo/complete.oga"
+}
+```
+
+`paplay` must be available on `PATH` to play the configured file. Optionally,
+set `celebration_sound_event` to a safe event name such as `complete` to use
+`canberra-gtk-play -i <event>` only as a fallback when file playback fails. A
+missing file, player, or event never blocks the tray UI.
 
 To show weekly provider remaining percentage in the visible UI, matching the
 Codex dashboard style:
