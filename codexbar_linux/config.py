@@ -40,9 +40,9 @@ class AppConfig:
     provider_display_window: str = DEFAULT_PROVIDER_DISPLAY_WINDOW
     provider_display_percent: str = DEFAULT_PROVIDER_DISPLAY_PERCENT
     provider_icon_progress: str = DEFAULT_PROVIDER_ICON_PROGRESS
-    celebration_enabled: bool = False
+    celebration_enabled: bool = True
     celebration_duration_ms: int = DEFAULT_CELEBRATION_DURATION_MS
-    celebration_sound_enabled: bool = False
+    celebration_sound_enabled: bool = True
     celebration_sound_file: str = DEFAULT_CELEBRATION_SOUND_FILE
     celebration_sound_player: str = DEFAULT_CELEBRATION_SOUND_PLAYER
     celebration_sound_event: str = DEFAULT_CELEBRATION_SOUND_EVENT

@@ -11,7 +11,7 @@ logger = logging.getLogger("codexbar-linux")
 
 CANBERRA_GTK_PLAY = "/usr/bin/canberra-gtk-play"
 DEFAULT_CELEBRATION_SOUND_EVENT = ""
-DEFAULT_CELEBRATION_SOUND_FILE = ""
+DEFAULT_CELEBRATION_SOUND_FILE = "assets/sounds/celebration.ogg"
 DEFAULT_CELEBRATION_SOUND_PLAYER = "paplay"
 DEFAULT_INSTALL_DIR = Path.home() / ".local/share/codexbar-linux"
 _SOUND_EVENT_PATTERN = re.compile(r"^[A-Za-z0-9_-]{1,64}$")

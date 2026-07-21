@@ -17,8 +17,8 @@ GTK/AppIndicator tray icon.
 - Python 3.10+
 - GTK 3 / Ayatana AppIndicator
 - `codexbar` CLI installed and working
-- Optional celebration audio: PulseAudio `paplay` for a configured sound file.
-  Confetti does not require audio.
+- PulseAudio `paplay` to play the bundled celebration sound. If it is unavailable,
+  the confetti animation still runs without blocking the tray UI.
 
 ## Install
 
@@ -41,15 +41,15 @@ codexbar-linux --json
 
 ## Celebration confetti (v1.1.0)
 
-v1.1.0 adds an opt-in full-screen confetti celebration when a Codex quota
-window resets. Preview it without fetching provider data:
+Sergio's Pegasus fork (`codexbar_linux_pegasus`) enables a full-screen confetti
+celebration and the bundled sound by default when a Codex quota window resets.
+Preview it without fetching provider data:
 
 ```bash
 codexbar-linux --test-confetti
 ```
 
-The demo is visual-only by default. It plays audio only when celebration sound
-is enabled and its configured file exists. Use
+The demo plays the bundled audio when its configured file exists. Use
 `codexbar-linux --test-confetti --no-confetti-sound` to force a silent preview.
 
 ## OpenCode Go Usage
@@ -92,10 +92,10 @@ Example:
   "provider_icon_progress": "risk",
   "reset_drop_percent": 50,
   "recovery_below_percent": 50,
-  "celebration_enabled": false,
+  "celebration_enabled": true,
   "celebration_duration_ms": 3000,
-  "celebration_sound_enabled": false,
-  "celebration_sound_file": "",
+  "celebration_sound_enabled": true,
+  "celebration_sound_file": "assets/sounds/celebration.ogg",
   "celebration_sound_player": "paplay",
   "celebration_sound_event": ""
 }
@@ -126,7 +126,7 @@ values safely fall back to `risk`. Icon color, alerts, and notification
 thresholds remain based on raw used percentage.
 
 `celebration_enabled` shows a transparent full-screen confetti overlay when a
-Codex quota window resets. It defaults to `false`. A reset is the existing
+Codex quota window resets. It defaults to `true` in Sergio's Pegasus fork. A reset is the existing
 large used-percentage drop (`reset_drop_percent`) to 10% used or less, which
 means quota has returned to roughly 90–100% remaining. The first observed
 value never triggers it. `celebration_duration_ms` defaults to `3000` and is
@@ -136,27 +136,32 @@ Celebration configuration keys:
 
 | Key | Default | Purpose |
 | --- | --- | --- |
-| `celebration_enabled` | `false` | Enables reset-triggered confetti. |
+| `celebration_enabled` | `true` | Enables reset-triggered confetti. |
 | `celebration_duration_ms` | `3000` | Overlay duration, clamped to 1000–8000 ms. |
-| `celebration_sound_enabled` | `false` | Enables configured audio for celebrations and the demo. |
-| `celebration_sound_file` | `""` | Optional sound file; no file playback until configured. |
+| `celebration_sound_enabled` | `true` | Enables the bundled or configured audio for celebrations and the demo. |
+| `celebration_sound_file` | `assets/sounds/celebration.ogg` | Bundled sound file, relative to the install directory. |
 | `celebration_sound_player` | `paplay` | Executable used to play the sound file. |
 | `celebration_sound_event` | `""` | Optional legacy `canberra-gtk-play` fallback event. |
 
-Confetti works without sound. To enable a file sound, set
-`celebration_sound_enabled` to `true` and `celebration_sound_file` to an
-absolute path or a path relative to `~/.local/share/codexbar-linux` (the install
-directory). The sound is user-local configuration; CodexBar does not bundle a
-celebration sound.
+Confetti and sound are independently configurable. The Pegasus fork enables
+both by default, and the installer deploys the bundled asset at
+`assets/sounds/celebration.ogg`. `celebration_enabled` controls reset-triggered
+confetti; `celebration_sound_enabled` controls audio for those celebrations and
+for `--test-confetti`. Set either value to `false` in the user config to disable
+that effect. `celebration_sound_file` may instead be an absolute path or a path
+relative to `~/.local/share/codexbar-linux` (the install directory).
 
-For example, if your system provides a suitable file:
+For example, to disable both effects:
 
 ```json
 {
-  "celebration_sound_enabled": true,
-  "celebration_sound_file": "/usr/share/sounds/freedesktop/stereo/complete.oga"
+  "celebration_enabled": false,
+  "celebration_sound_enabled": false
 }
 ```
+
+See [`assets/sounds/README.md`](assets/sounds/README.md) for the bundled
+asset's source metadata conclusion and replacement instructions.
 
 `paplay` must be available on `PATH` to play the configured file. Optionally,
 set `celebration_sound_event` to a safe event name such as `complete` to use

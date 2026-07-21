@@ -23,16 +23,17 @@ from codexbar_linux.sound import (
 
 
 class CelebrationConfigTest(unittest.TestCase):
-    def test_celebration_is_disabled_by_default(self):
+    def test_celebration_and_sound_are_enabled_by_default(self):
         with TemporaryDirectory() as tmp:
             config_path = Path(tmp) / "missing-config.json"
             with patch("codexbar_linux.config.CONFIG_PATH", config_path):
                 config = load_config()
 
-        self.assertFalse(config.celebration_enabled)
+        self.assertTrue(config.celebration_enabled)
         self.assertEqual(config.celebration_duration_ms, DEFAULT_CELEBRATION_DURATION_MS)
-        self.assertFalse(config.celebration_sound_enabled)
-        self.assertEqual(config.celebration_sound_file, DEFAULT_CELEBRATION_SOUND_FILE)
+        self.assertTrue(config.celebration_sound_enabled)
+        self.assertEqual(DEFAULT_CELEBRATION_SOUND_FILE, "assets/sounds/celebration.ogg")
+        self.assertEqual(config.celebration_sound_file, "assets/sounds/celebration.ogg")
         self.assertEqual(config.celebration_sound_player, DEFAULT_CELEBRATION_SOUND_PLAYER)
         self.assertEqual(config.celebration_sound_event, DEFAULT_CELEBRATION_SOUND_EVENT)
 
@@ -46,6 +47,19 @@ class CelebrationConfigTest(unittest.TestCase):
         self.assertTrue(config.celebration_enabled)
         self.assertEqual(config.celebration_duration_ms, MAX_CELEBRATION_DURATION_MS)
 
+    def test_celebration_config_allows_disabling_visual_and_sound_effects(self):
+        with TemporaryDirectory() as tmp:
+            config_path = Path(tmp) / "config.json"
+            config_path.write_text(json.dumps({
+                "celebration_enabled": False,
+                "celebration_sound_enabled": False,
+            }))
+            with patch("codexbar_linux.config.CONFIG_PATH", config_path):
+                config = load_config()
+
+        self.assertFalse(config.celebration_enabled)
+        self.assertFalse(config.celebration_sound_enabled)
+
     def test_celebration_config_clamps_low_duration_and_ignores_invalid_values(self):
         with TemporaryDirectory() as tmp:
             config_path = Path(tmp) / "config.json"
@@ -53,7 +67,7 @@ class CelebrationConfigTest(unittest.TestCase):
             with patch("codexbar_linux.config.CONFIG_PATH", config_path):
                 config = load_config()
 
-        self.assertFalse(config.celebration_enabled)
+        self.assertTrue(config.celebration_enabled)
         self.assertEqual(config.celebration_duration_ms, MIN_CELEBRATION_DURATION_MS)
 
     def test_invalid_celebration_duration_uses_default(self):
@@ -85,7 +99,7 @@ class CelebrationConfigTest(unittest.TestCase):
         with TemporaryDirectory() as tmp:
             config_path = Path(tmp) / "config.json"
             config_path.write_text(json.dumps({
-                "celebration_sound_file": "",
+                "celebration_sound_file": "\u0000",
                 "celebration_sound_player": "paplay;rm-rf",
                 "celebration_sound_event": "complete;rm-rf",
             }))
