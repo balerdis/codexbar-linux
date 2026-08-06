@@ -24,11 +24,13 @@ from . import __version__
 from .core.models import ProviderUsage, UsageWindow
 from .display import (
     icon_progress_percent,
+    icon_status_used_percent,
     normalize_provider_display_percent,
     normalize_provider_display_window,
     visible_provider_percent,
     visible_provider_percent_label,
     normalize_provider_icon_progress,
+    normalize_provider_icon_provider,
     worst_usage_percent,
 )
 from .opencode_provider import OpenCodeStats
@@ -154,6 +156,7 @@ class TrayApp:
         provider_display_window: str = "worst",
         provider_display_percent: str = "used",
         provider_icon_progress: str = "risk",
+        provider_icon_provider: str = "recommended",
         icon_builder: Callable[[str, int], str] | None = None,
     ):
         self.icon_paths = icon_paths
@@ -165,6 +168,7 @@ class TrayApp:
         self.provider_display_window = _normalize_display_window(provider_display_window)
         self.provider_display_percent = normalize_provider_display_percent(provider_display_percent)
         self.provider_icon_progress = normalize_provider_icon_progress(provider_icon_progress)
+        self.provider_icon_provider = normalize_provider_icon_provider(provider_icon_provider)
         self.icon_builder = icon_builder
         self.indicator: Optional[AppIndicator3.Indicator] = None
         self.menu: Optional[Gtk.Menu] = None
@@ -497,12 +501,12 @@ class TrayApp:
     def _icon_for_worst(self, worst_pct: int) -> str:
         return self.icon_paths.get(_status_icon_name(worst_pct), "")
 
-    def _icon_path(self, worst_pct: int, progress_pct: int) -> str:
-        status = _status_icon_name(worst_pct)
+    def _icon_path(self, status_pct: int, progress_pct: int) -> str:
+        status = _status_icon_name(status_pct)
         if self.icon_builder:
             return self.icon_builder(status, progress_pct)
         if self.provider_icon_progress == "risk":
-            return self._icon_for_worst(worst_pct)
+            return self._icon_for_worst(status_pct)
         return self.icon_paths.get(status, "")
 
     def _tray_label(self, usages: list[ProviderUsage], opencode: Optional[OpenCodeStats]) -> str:
@@ -565,8 +569,15 @@ class TrayApp:
             self.provider_display_window,
             self.provider_display_percent,
             worst,
+            self.provider_icon_provider,
         )
-        icon_path = self._icon_path(worst, progress_pct)
+        status_pct = icon_status_used_percent(
+            self.provider_icon_provider,
+            usages,
+            self.provider_display_window,
+            worst,
+        )
+        icon_path = self._icon_path(status_pct, progress_pct)
         if icon_path and os.path.exists(icon_path):
             self.indicator.set_icon_full(icon_path, "CodexBar")
         self.indicator.set_status(AppIndicator3.IndicatorStatus.ACTIVE)

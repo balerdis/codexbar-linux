@@ -90,6 +90,7 @@ Example:
   "provider_display_window": "worst",
   "provider_display_percent": "used",
   "provider_icon_progress": "risk",
+  "provider_icon_provider": "recommended",
   "reset_drop_percent": 50,
   "recovery_below_percent": 50,
   "celebration_enabled": true,
@@ -124,6 +125,16 @@ available. `display` makes the ring match the visible provider percentage after
 `provider_display_window` and `provider_display_percent` are applied. Invalid
 values safely fall back to `risk`. Icon color, alerts, and notification
 thresholds remain based on raw used percentage.
+
+`provider_icon_provider` controls the provider used only for the tray icon ring
+and status color. Supported values are `recommended` (default) and `codex`.
+`recommended` preserves the current behavior: recommendation and all-provider
+risk semantics remain unchanged. With `codex`, the icon uses Codex's raw used
+percentage for `provider_display_window`, falling back to Codex's worst window
+when that window is unavailable. If Codex data is unavailable, it falls back to
+the existing all-provider behavior. In `codex` mode, the icon status color also
+uses that same raw Codex percentage, so Codex can be warning/critical even while
+Claude is green. This does not change the top-level recommendation or menu.
 
 `celebration_enabled` shows a transparent full-screen confetti overlay when a
 Codex quota window resets. It defaults to `true` in Sergio's Pegasus fork. A reset is the existing
@@ -175,7 +186,8 @@ Codex dashboard style:
 {
   "provider_display_window": "weekly",
   "provider_display_percent": "remaining",
-  "provider_icon_progress": "display"
+  "provider_icon_progress": "display",
+  "provider_icon_provider": "codex"
 }
 ```
 

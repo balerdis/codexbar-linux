@@ -8,9 +8,11 @@ from typing import Optional
 from .display import (
     DEFAULT_PROVIDER_DISPLAY_PERCENT,
     DEFAULT_PROVIDER_DISPLAY_WINDOW,
+    DEFAULT_PROVIDER_ICON_PROVIDER,
     DEFAULT_PROVIDER_ICON_PROGRESS,
     PROVIDER_DISPLAY_PERCENTS,
     PROVIDER_DISPLAY_WINDOWS,
+    PROVIDER_ICON_PROVIDERS,
     PROVIDER_ICON_PROGRESS_MODES,
 )
 from .sound import (
@@ -40,6 +42,7 @@ class AppConfig:
     provider_display_window: str = DEFAULT_PROVIDER_DISPLAY_WINDOW
     provider_display_percent: str = DEFAULT_PROVIDER_DISPLAY_PERCENT
     provider_icon_progress: str = DEFAULT_PROVIDER_ICON_PROGRESS
+    provider_icon_provider: str = DEFAULT_PROVIDER_ICON_PROVIDER
     celebration_enabled: bool = True
     celebration_duration_ms: int = DEFAULT_CELEBRATION_DURATION_MS
     celebration_sound_enabled: bool = True
@@ -126,5 +129,11 @@ def load_config() -> AppConfig:
         provider_icon_progress = provider_icon_progress.lower()
         if provider_icon_progress in PROVIDER_ICON_PROGRESS_MODES:
             cfg.provider_icon_progress = provider_icon_progress
+
+    provider_icon_provider = data.get("provider_icon_provider")
+    if isinstance(provider_icon_provider, str):
+        provider_icon_provider = provider_icon_provider.lower()
+        if provider_icon_provider in PROVIDER_ICON_PROVIDERS:
+            cfg.provider_icon_provider = provider_icon_provider
 
     return cfg

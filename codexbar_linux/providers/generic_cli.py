@@ -2,13 +2,12 @@
 
 import json
 import logging
-import shutil
 import subprocess
 import time
 from typing import Optional
 
 from ..core.models import ProviderUsage, UsageWindow
-from ..path_env import enriched_env
+from ..path_env import enriched_env, resolve_binary
 
 logger = logging.getLogger("codexbar-linux")
 
@@ -72,15 +71,16 @@ def fetch_via_codexbar_cli(
     cli_timeout: float = 30.0,
 ) -> list[ProviderUsage]:
     """Run the official codexbar CLI for a provider and parse JSON output."""
-    cmd = ["codexbar", "usage", "--provider", provider, "--format", "json"]
-    if force_cli:
-        cmd += ["--source", "cli"]
-
-    # Check if codexbar CLI exists before running
-    codexbar_path = shutil.which("codexbar")
+    # Resolve against the login-shell-aware PATH used for subprocesses. Graphical
+    # launchers often have a narrower PATH than the user's login shell.
+    codexbar_path = resolve_binary("codexbar")
     if not codexbar_path:
         logger.error("codexbar CLI not found in PATH for provider %s", provider)
         raise RuntimeError("codexbar CLI not found in PATH")
+
+    cmd = [codexbar_path, "usage", "--provider", provider, "--format", "json"]
+    if force_cli:
+        cmd += ["--source", "cli"]
 
     logger.debug("Running codexbar CLI for %s: %s", provider, " ".join(cmd))
 

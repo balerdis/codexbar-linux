@@ -51,6 +51,7 @@ class CodexBarLinuxApp:
             provider_display_window=self.config.provider_display_window,
             provider_display_percent=self.config.provider_display_percent,
             provider_icon_progress=self.config.provider_icon_progress,
+            provider_icon_provider=self.config.provider_icon_provider,
             icon_builder=lambda status, pct: ensure_icon(install_dir, status, pct, theme=theme),
         )
         self._usages: list[ProviderUsage] = []
